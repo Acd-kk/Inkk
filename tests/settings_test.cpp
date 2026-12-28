@@ -26,6 +26,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStyleOptionComboBox>
 #include <QSystemTrayIcon>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -669,7 +670,8 @@ private slots:
             picture(box,"editor-settings-large");
             pages->setCurrentRow(0);
             picture(box,"appearance-settings-large");
-            for (auto sz : {QSize(464,450),QSize(660,520),QSize(740,600),QSize(856,714)}) {
+            // Return to the narrow layout after the navigation rail has expanded.
+            for (auto sz : {QSize(464,450),QSize(660,520),QSize(740,600),QSize(856,714),QSize(464,450)}) {
                 box->resize(sz);
                 for (int i : {0,1,2,3}) {
                     pages->setCurrentRow(i);
@@ -680,6 +682,17 @@ private slots:
                     if (auto *area=qobject_cast<QScrollArea *>(stack->currentWidget())) {
                         const auto max=area->horizontalScrollBar()->maximum();
                         QVERIFY2(!max,qPrintable(QString("page %1 at %2, clipped by %3").arg(i).arg(sz.width()).arg(max)));
+                        if (auto *choice=area->findChild<QComboBox *>("option.language")) {
+                            QStyleOptionComboBox option;
+                            option.initFrom(choice);
+                            const auto field=choice->style()->subControlRect(QStyle::CC_ComboBox,&option,
+                                                                             QStyle::SC_ComboBoxEditField,choice);
+                            for (int n=0;n<choice->count();++n) {
+                                const auto label=choice->itemText(n);
+                                QVERIFY2(choice->fontMetrics().horizontalAdvance(label)<=field.width()-4,
+                                         qPrintable(QString("%1 at %2 px, field width %3").arg(label).arg(sz.width()).arg(field.width())));
+                            }
+                        }
                         for (auto *check : area->findChildren<QCheckBox *>()) {
                             const int required=check->heightForWidth(check->width());
                             QVERIFY2(check->height()>=required,

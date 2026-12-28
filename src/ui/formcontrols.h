@@ -15,6 +15,7 @@ class ChoiceField : public QComboBox
     Q_OBJECT
 public:
     explicit ChoiceField(QWidget *parent=nullptr);
+    QSize minimumSizeHint() const override;
     void showPopup() override;
 protected:
     void watchPopup(QWidget *panel,int shadow=0);

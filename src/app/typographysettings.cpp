@@ -4,6 +4,7 @@
 #include "ui/formcontrols.h"
 
 #include <QBoxLayout>
+#include <QFormLayout>
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
@@ -68,10 +69,15 @@ private:
 TypographySettings::TypographySettings(const QSettings &settings,const WritingStyle &style)
 {
     setObjectName("typography");
+    // The controls wrap on resize. Their initial single-line minimum would
+    // otherwise force a narrow scroll area wider for its first layout pass.
+    setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     auto *column=new QVBoxLayout(this);
     column->setContentsMargins(0,0,0,0);
     column->setSpacing(11);
-    auto *header=new QHBoxLayout;
+    auto *header=new QFormLayout;
+    header->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    header->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
     auto *title=new QLabel(tr("字体与排版"));
     title->setObjectName("settingsTitle");
     auto *reset=new QPushButton(tr("恢复默认"));
@@ -79,9 +85,10 @@ TypographySettings::TypographySettings(const QSettings &settings,const WritingSt
     reset->setToolTip(tr("仅恢复字体、字号、行距和栏宽"));
     reset->setAutoDefault(false);
     reset->setCursor(Qt::PointingHandCursor);
-    header->addWidget(title);
-    header->addStretch();
-    header->addWidget(reset);
+    auto *actions=new QHBoxLayout;
+    actions->addStretch();
+    actions->addWidget(reset);
+    header->addRow(title,actions);
     column->addLayout(header);
 
     uiFont=new FontPicker("uiFont",tr("界面字体"),settings.value("uiFont").toString());

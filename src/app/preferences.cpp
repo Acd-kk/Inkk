@@ -131,6 +131,76 @@ private:
     }
 };
 
+// Let QFormLayout wrap the label first. Only stack the buttons when the
+// complete row still cannot fit across the scroll area's viewport.
+class SettingsPage final : public QScrollArea
+{
+public:
+    SettingsPage()
+    {
+        setWidgetResizable(true);
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto *content=new QWidget;
+        form=new QFormLayout(content);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setHorizontalSpacing(20);
+        form->setVerticalSpacing(9);
+        form->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        form->setContentsMargins(2,3,12,6);
+        setWidget(content);
+    }
+
+    QBoxLayout *addButtons(const QString &label,int spacing)
+    {
+        buttons=new QHBoxLayout;
+        buttons->setSpacing(spacing);
+        if (label.isEmpty()) form->addRow(buttons);
+        else {
+            form->addRow(label,buttons);
+            // WrapLongRows keeps the column spacing even below the label.
+            labelGap=form->horizontalSpacing();
+        }
+        return buttons;
+    }
+    QFormLayout *form;
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        const auto margins=form->contentsMargins();
+        const int space=viewport()->width()-margins.left()-margins.right();
+        // A wrapped label may otherwise give its field less than its minimum width.
+        bool wrap=false;
+        for (int row=0;row<form->rowCount();++row) {
+            const auto *label=form->itemAt(row,QFormLayout::LabelRole);
+            const auto *field=form->itemAt(row,QFormLayout::FieldRole);
+            if (label && field && field->widget() &&
+                label->sizeHint().width()+form->horizontalSpacing()+field->minimumSize().width()>space) {
+                wrap=true;
+                break;
+            }
+        }
+        const auto policy=wrap ? QFormLayout::WrapAllRows : QFormLayout::WrapLongRows;
+        if (form->rowWrapPolicy()!=policy) form->setRowWrapPolicy(policy);
+        if (buttons) {
+            int required=labelGap+(buttons->count()-1)*buttons->spacing();
+            for (int i=0;i<buttons->count();++i)
+                required+=buttons->itemAt(i)->minimumSize().width();
+            const auto direction=required>space ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+            if (buttons->direction()!=direction) {
+                buttons->setDirection(direction);
+                form->activate();
+            }
+        }
+        QScrollArea::resizeEvent(event);
+    }
+private:
+    QBoxLayout *buttons=nullptr;
+    int labelGap=0;
+};
+
 class WritingOptions final : public QWidget
 {
 public:
@@ -255,25 +325,14 @@ void MainWindow::preferences(int page)
     auto add = [&](QString name) {
         auto *item = new QListWidgetItem(name,list);
         item->setSizeHint({0,40});
-        auto *area = new QScrollArea;
-        area->setWidgetResizable(true);
-        area->setFrameShape(QFrame::NoFrame);
-        auto *content = new QWidget;
-        auto *form = new QFormLayout(content);
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        form->setHorizontalSpacing(20);
-        form->setVerticalSpacing(9);
-        form->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
-        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-        form->setContentsMargins(2,3,12,6);
-        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        area->setWidget(content);
+        auto *area = new SettingsPage;
         pages->addWidget(area);
-        return form;
+        return area;
     };
     auto section = [&](QFormLayout *layout, QString text) {
         auto *title = new QLabel(text);
         title->setObjectName("settingsTitle");
+        title->setWordWrap(true);
         if (layout->rowCount()) title->setContentsMargins(0,12,0,2);
         layout->addRow(title);
     };
@@ -285,7 +344,8 @@ void MainWindow::preferences(int page)
         form->addRow(box);
         checks.insert(key,box);
     };
-    auto *appearance=add(tr("外观"));
+    auto *appearancePage=add(tr("外观"));
+    auto *appearance=appearancePage->form;
     section(appearance,tr("外观"));
     auto *language=new ChoiceField;
     language->setObjectName("option.language");
@@ -294,11 +354,14 @@ void MainWindow::preferences(int page)
     language->addItem("English","en");
     language->addItem("日本語","ja");
     language->addItem("한국어","ko");
+    language->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     language->setCurrentIndex(qMax(0,language->findData(settings.value("language","zh_CN"))));
-    appearance->addRow(tr("界面语言（重启生效）"),language);
+    auto *languageLabel=new QLabel(tr("界面语言（重启生效）"));
+    languageLabel->setWordWrap(true);
+    languageLabel->setBuddy(language);
+    appearance->addRow(languageLabel,language);
     auto *mode=new QButtonGroup(&box);
-    auto *modeRow=new QHBoxLayout;
-    modeRow->setSpacing(6);
+    auto *modeRow=appearancePage->addButtons(tr("明暗模式"),6);
     const QStringList labels{tr("浅色"),tr("深色"),tr("跟随系统")};
     const int selected=settings.value("followSystem").toBool()?2:int(dark);
     for (int i=0;i<labels.size();++i) {
@@ -311,7 +374,6 @@ void MainWindow::preferences(int page)
         mode->addButton(b,i);
         modeRow->addWidget(b,1);
     }
-    appearance->addRow(tr("明暗模式"),modeRow);
     section(appearance,tr("配色"));
     auto *family=new QButtonGroup(&box);
     family->setObjectName("themeFamily");
@@ -340,7 +402,8 @@ void MainWindow::preferences(int page)
     customRow->addWidget(browse);
     customRow->setSpacing(8);
     appearance->addRow(tr("自定义主题"),customRow);
-    auto *general=add(tr("常规"));
+    auto *generalPage=add(tr("常规"));
+    auto *general=generalPage->form;
     section(general,tr("文件与启动"));
     check(general,"readExternal",tr("从文件管理器打开时先进入阅读视图"));
     check(general,"restoreSession",tr("启动时重新打开上次的工作区和已保存标签"));
@@ -352,14 +415,12 @@ void MainWindow::preferences(int page)
     info->setWordWrap(true);
     general->addRow(info);
     section(general,tr("可选服务"));
-    auto *services = new QHBoxLayout;
-    services->setSpacing(8);
+    auto *services=generalPage->addButtons({},8);
     for (auto id : {"assistantConfig","imageHost"}) {
         auto *button = new QPushButton(action[id]->text());
         services->addWidget(button);
         connect(button,&QPushButton::clicked,action[id],&QAction::trigger);
     }
-    general->addRow(services);
     section(general,tr("桌面集成"));
     check(general,"tray",tr("关闭窗口时收进系统托盘"));
     checks["tray"]->setEnabled(QSystemTrayIcon::isSystemTrayAvailable());
@@ -377,7 +438,7 @@ void MainWindow::preferences(int page)
     general->addRow(integration);
 #endif
 
-    auto *writing = add(tr("编辑器"));
+    auto *writing = add(tr("编辑器"))->form;
     auto *typography=new TypographySettings(settings,style);
     writing->addRow(typography);
     section(writing,tr("写作偏好"));

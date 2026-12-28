@@ -20,6 +20,7 @@ int fieldHeight(const QWidget *w)
 }
 constexpr int switchWidth=32;
 constexpr int switchGap=switchWidth+20;
+constexpr int choiceTextPadding=4;
 } // namespace
 
 ChoiceField::ChoiceField(QWidget *parent) : QComboBox(parent)
@@ -34,6 +35,23 @@ ChoiceField::ChoiceField(QWidget *parent) : QComboBox(parent)
     list->setFrameShape(QFrame::NoFrame);
     list->viewport()->setCursor(Qt::PointingHandCursor);
     setView(list);
+}
+
+QSize ChoiceField::minimumSizeHint() const
+{
+    auto size=QComboBox::minimumSizeHint();
+    if (sizeAdjustPolicy()!=AdjustToContents) return size;
+
+    // Leave the widest option enough room beside the styled arrow.
+    QStyleOptionComboBox option;
+    initStyleOption(&option);
+    option.rect.setSize(size);
+    const auto field=style()->subControlRect(QStyle::CC_ComboBox,&option,QStyle::SC_ComboBoxEditField,this);
+    int widest=0;
+    for (int i=0;i<count();++i)
+        widest=qMax(widest,fontMetrics().horizontalAdvance(itemText(i)));
+    size.rwidth()+=qMax(0,widest+choiceTextPadding-field.width());
+    return size;
 }
 
 void ChoiceField::showPopup()
@@ -96,7 +114,7 @@ void ChoiceField::paintEvent(QPaintEvent *)
     QStylePainter p(this);
     p.drawComplexControl(QStyle::CC_ComboBox,option);
     const auto field=style()->subControlRect(QStyle::CC_ComboBox,&option,QStyle::SC_ComboBoxEditField,this);
-    option.currentText=fontMetrics().elidedText(option.currentText,Qt::ElideRight,qMax(0,field.width()-4));
+    option.currentText=fontMetrics().elidedText(option.currentText,Qt::ElideRight,qMax(0,field.width()-choiceTextPadding));
     p.drawControl(QStyle::CE_ComboBoxLabel,option);
 }
 
