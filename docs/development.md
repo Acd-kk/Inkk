@@ -31,7 +31,9 @@ sh scripts/build-unix.sh --package -DCMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/macos"
 open build-macos/Inkk.app
 ```
 
-`--package` 调用 Qt 部署工具，将运行库与插件装入应用包，并在 `dist` 生成 DMG。要同时支持 Apple Silicon 和 Intel，可在使用通用版依赖时追加 `'-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'`。也可运行 `cmake --install build-macos --prefix "$PWD/build-macos/stage"` 得到可单独检查的 `stage/Inkk.app`。脚本不执行 Developer ID 签名或公证。macOS 的系统密钥存储使用钥匙串。
+`--package` 通过 `macdeployqt` 部署运行库和插件，为应用及其依赖做临时签名（ad hoc），校验通过后在 `dist` 生成 DMG。此流程不使用 Developer ID 证书，也不执行公证。macOS 使用钥匙串保存密钥。
+
+要同时支持 Apple Silicon 和 Intel，使用通用版依赖并追加 `'-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'`。运行 `cmake --install build-macos --prefix "$PWD/build-macos/stage"` 可单独检查 `stage/Inkk.app`。
 
 Linux 和 macOS 共用 [构建脚本](../scripts/build-unix.sh)。可通过 `CMAKE_BUILD_PARALLEL_LEVEL` 调整并发，通过 `INKK_BUILD_DIR` 和 `INKK_DIST_DIR` 指定目录。找不到 Qt PDF 或传入 `-DINKK_WITH_QT_PDF=OFF` 时，PDF 可交给系统应用打开，导出 PDF 仍可用。
 

@@ -113,6 +113,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         RENAME org.inkk.Inkk.svg)
     install(FILES resources/typeset/THIRD_PARTY.txt docs/third-party.md docs/guide.md docs/theme.toml
         DESTINATION ${CMAKE_INSTALL_DOCDIR})
+elseif(APPLE)
+    # Pass the identity directly to macdeployqt, including on Qt 6.5 and 6.6
+    # where qt_generate_deploy_app_script has no DEPLOY_TOOL_OPTIONS.
+    if(TARGET Qt6::macdeployqt)
+        set(inkk_macdeployqt "$<TARGET_FILE:Qt6::macdeployqt>")
+    else()
+        find_program(inkk_macdeployqt macdeployqt HINTS "${Qt6_DIR}/../../../bin" REQUIRED)
+    endif()
+    install(CODE "
+        set(bundle \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Inkk.app\")
+        execute_process(COMMAND \"${inkk_macdeployqt}\" \"\${bundle}\"
+            -appstore-compliant -always-overwrite -codesign=- COMMAND_ERROR_IS_FATAL ANY)
+        execute_process(COMMAND /usr/bin/codesign --verify --deep --strict \"\${bundle}\"
+            COMMAND_ERROR_IS_FATAL ANY)
+    ")
 else()
     qt_generate_deploy_app_script(TARGET Inkk OUTPUT_SCRIPT deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
     install(SCRIPT ${deploy_script})
