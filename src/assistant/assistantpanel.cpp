@@ -3,11 +3,11 @@
 #include "integrations/desktop.h"
 #include "editor/markdowneditor.h"
 #include "ui/dialog.h"
+#include "ui/formcontrols.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
-#include <QComboBox>
 #include <QHBoxLayout>
 #include <QJsonObject>
 #include <QJsonDocument>
@@ -83,11 +83,11 @@ AssistantPanel::AssistantPanel(MarkdownEditor *area,QWidget *parent)
     box->setContentsMargins(0,6,0,0);
     box->setSpacing(5);
     auto *tools = new QHBoxLayout;
-    intent = new QComboBox;
+    intent = new ChoiceField;
     intent->setObjectName("assistantMode");
     intent->addItems({tr("问答"),tr("改稿"),tr("自动")});
     intent->setCurrentIndex(2);
-    scope = new QComboBox;
+    scope = new ChoiceField;
     scope->setObjectName("assistantScope");
     scope->addItems({tr("选中文字"),tr("当前段落"),tr("整篇文稿"),tr("仅问题")});
     tools->addWidget(intent,2);

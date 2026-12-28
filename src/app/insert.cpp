@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "ui/appearance.h"
 #include "editor/markdowneditor.h"
+#include "editor/linkpopup.h"
 #include "ui/searchbar.h"
 #include "ui/dialog.h"
 
@@ -371,6 +372,10 @@ void MainWindow::showInsertMenu()
         if (item.glyph != Glyph::Table && offset>=0) text.remove(offset,1);
         const int line = c.blockNumber()+int(!before.isEmpty());
         editor->replaceRange(c.selectionStart(),c.selectionEnd(),text,c.selectionStart()+offset);
+        // Popovers post focus changes while closing. Complete only once the
+        // slash menu has gone, so that those events don't dismiss the list.
+        if (item.glyph==Glyph::Link)
+            connect(popup,&QObject::destroyed,linkPopup,&LinkPopup::complete,Qt::QueuedConnection);
         if (editor->isVisual()) {
             if (item.glyph == Glyph::Table) editor->editTable(line,{0,1});
             if (item.glyph == Glyph::Formula || item.glyph == Glyph::Diagram) editor->revealSource(line);

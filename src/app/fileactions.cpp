@@ -3,6 +3,7 @@
 #include "ui/appearance.h"
 #include "integrations/desktop.h"
 #include "editor/markdowneditor.h"
+#include "editor/linkpopup.h"
 #include "preview/markdownpreview.h"
 #include "ui/searchbar.h"
 #include "ui/dialog.h"
@@ -254,6 +255,7 @@ void MainWindow::switchTab(int index)
         selectDocument();
         return;
     }
+    linkPopup->reset();
     editor->finishCell();
     if (active && saveTimer.isActive() && !saveTimer.signalsBlocked() && settings.value("autosave").toBool())
         save(false,true);
@@ -571,6 +573,7 @@ bool MainWindow::save(bool saveAs, bool automatic)
         updateTitle();
         updateNotice();
         if (view == Preview || view == Split) refreshDocument();
+        else refreshLinks();
     }
     workspace.fileChanged(n->path);
     return true;

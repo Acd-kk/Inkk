@@ -4,6 +4,7 @@
 #include "ui/theme.h"
 #include "workspace/workspaceindex.h"
 
+#include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QMainWindow>
 #include <QSettings>
@@ -13,13 +14,13 @@ class QButtonGroup;
 class QFrame;
 class QLabel;
 class QListWidget;
+class QListWidgetItem;
 class QMenu;
 class QProgressBar;
 class QSplitter;
 class QStackedWidget;
 class QTabBar;
 class QToolButton;
-class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace inkk {
@@ -28,7 +29,9 @@ class MarkdownPreview;
 class SearchBar;
 class GraphPanel;
 class AssistantPanel;
+class LinkPopup;
 class Desktop;
+class WorkspaceTree;
 struct Figure;
 enum class Command;
 
@@ -81,6 +84,14 @@ private:
     void navigate(int direction);
     void updateHistory();
     void jumpHeading(int row);
+    void quickOutline();
+    void fitSectionButton();
+    struct NoteSnapshot;
+    NoteSnapshot captureNotes() const;
+    Library navigationLibrary() const;
+    Library graphLibrary() const;
+    void refreshLinks();
+    void followReference(QListWidgetItem *item);
     void setSideWidth(int next);
     void prepareDrawer();
     void fitDrawer();
@@ -131,8 +142,9 @@ private:
 
     void populateDocuments();
     QIcon fileIcon(const QString &path,bool folder=false);
-    QTreeWidgetItem *addWorkspaceItem(QTreeWidgetItem *parent,const QString &path,bool folder,bool deferred=false);
+    QTreeWidgetItem *makeWorkspaceItem(const QString &path,bool folder,bool deferred=false);
     void expandFolder(QTreeWidgetItem *folder);
+    void appendFolderEntries(const QString &path,int revision,const QFileInfoList &entries,qsizetype first);
     void selectDocument(bool reveal = true);
     void activateItem(QTreeWidgetItem *item, bool read = false);
     void treeContextMenu(QPoint point);
@@ -195,6 +207,13 @@ private:
     QStackedWidget *sidePages = nullptr;
     QToolButton *fileSection = nullptr;
     QToolButton *outlineSection = nullptr;
+    QToolButton *linkSection = nullptr;
+    QToolButton *sectionButton = nullptr;
+    QListWidget *linkList = nullptr;
+    LinkPopup *linkPopup = nullptr;
+    int linkRevision = 0;
+    bool linksBusy = false;
+    QSet<int> foldedLinks;
     QToolButton *workspaceButton = nullptr;
     QWidget *fileTools = nullptr;
     QToolButton *openExternal = nullptr, *pageBack = nullptr, *pageNext = nullptr, *fileZoom = nullptr;
@@ -221,7 +240,7 @@ private:
     QLabel *statsLabel = nullptr;
     QLabel *posLabel = nullptr;
     QLabel *encodingLabel = nullptr;
-    QTreeWidget *documents = nullptr;
+    WorkspaceTree *documents = nullptr;
     QHash<QString,QTreeWidgetItem *> treePaths;
     QHash<int,QIcon> fileIcons;
     QListWidget *outline = nullptr;

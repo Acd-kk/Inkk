@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "traymenu.h"
 #include "ui/appearance.h"
 #include "documents/documentio.h"
 #include "preview/markdownpreview.h"
@@ -9,7 +10,6 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMenu>
 #include <QPushButton>
 #include <QScreen>
 #include <QShortcut>
@@ -122,7 +122,7 @@ Desktop::Desktop(QWidget *widget) : QObject(widget), owner(widget), tray(new QSy
 {
     tray->setIcon(icon(Glyph::Logo,Qt::white,32));
     tray->setToolTip("Inkk");
-    auto *menu = new QMenu(widget);
+    auto *menu = new TrayMenu(tray,widget);
     menu->addAction(tr("显示 Inkk"),this,&Desktop::showWindow);
     menu->addAction(tr("新建文稿"),this,[this]{showWindow();emit newRequested();});
     menu->addSeparator();

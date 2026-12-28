@@ -146,7 +146,7 @@ void MainWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::ActivationChange && isActiveWindow() && active) watchTimer.start();
     if (event->type() == QEvent::WindowStateChange && maximizeButton) {
         setGlyph(maximizeButton, isMaximized() ? Glyph::Restore : Glyph::Maximize);
-        maximizeButton->setToolTip(isMaximized() ? tr("还原") : tr("最大化"));
+        maximizeButton->setAccessibleName(isMaximized() ? tr("还原") : tr("最大化"));
         if (auto *grip = findChild<QSizeGrip *>("cornerGrip"))
             grip->setVisible(!isMaximized() && !isFullScreen());
     }
@@ -176,6 +176,29 @@ void MainWindow::updateWindowFrame()
 bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
 {
     const auto *msg = static_cast<MSG *>(message);
+    // DWM supplies the outside outline. A legacy non-client repaint can
+    // otherwise draw the original thick top frame over the custom caption.
+    if (msg->message == WM_NCPAINT) {
+        *result = 0;
+        return true;
+    }
+    if (msg->message == WM_NCACTIVATE) {
+        *result = DefWindowProcW(msg->hwnd, WM_NCACTIVATE, msg->wParam, -1);
+        return true;
+    }
+    if (msg->message == WM_NCCALCSIZE && !IsZoomed(msg->hwnd) && !IsIconic(msg->hwnd)) {
+        // Keep the native side and bottom sizing borders. Above a custom
+        // caption the normal thick frame would leave a strip outside the
+        // buttons, so extend the client up to the one-pixel window outline.
+        RECT *bounds = msg->wParam
+            ? &reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam)->rgrc[0]
+            : reinterpret_cast<RECT *>(msg->lParam);
+        const LONG top = bounds->top;
+        DefWindowProcW(msg->hwnd, msg->message, msg->wParam, msg->lParam);
+        bounds->top = qMin(bounds->top, top + 1);
+        *result = 0;
+        return true;
+    }
     if (msg->message != WM_NCHITTEST)
         return QMainWindow::nativeEvent(type, message, result);
 
@@ -198,11 +221,11 @@ bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *res
             *result = HTBOTTOMRIGHT;
             return true;
         }
-        // Windows owns the full resize band outside the client. Also accept a
-        // small inset so the visible edge works without taking the scrollbar.
-        constexpr int edge = 2, corner = 12;
+        // The top resize band now shares the caption's pixels. Keep only a
+        // small inset on the other edges so the scrollbar stays draggable.
+        constexpr int topEdge = 5, edge = 2, corner = 12;
         const int right = width()-1-p.x(), bottom = height()-1-p.y();
-        if (p.x()<edge || right<edge || bottom<edge || p.y()<edge) {
+        if (p.x()<edge || right<edge || bottom<edge || p.y()<topEdge) {
             const bool left = p.x()<corner, farRight = right<corner;
             *result = p.y()<corner ? (left ? HTTOPLEFT : farRight ? HTTOPRIGHT : HTTOP)
                     : bottom<corner ? (left ? HTBOTTOMLEFT : farRight ? HTBOTTOMRIGHT : HTBOTTOM)

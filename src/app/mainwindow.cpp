@@ -6,6 +6,7 @@
 #include "preview/markdownpreview.h"
 #include "editor/paperlayout.h"
 #include "ui/searchbar.h"
+#include "ui/workspacetree.h"
 
 #include <QApplication>
 #include <algorithm>
@@ -28,7 +29,6 @@
 #include <QScrollBar>
 #include <QStyledItemDelegate>
 #include <QToolButton>
-#include <QTreeWidget>
 
 namespace inkk {
 namespace {
@@ -135,6 +135,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(&watcher,&QFileSystemWatcher::directoryChanged,&workspace,&WorkspaceIndex::refresh);
     connect(&workspace,&WorkspaceIndex::changed,this,&MainWindow::populateDocuments);
     connect(&workspace,&WorkspaceIndex::changed,this,&MainWindow::watchFolders);
+    connect(&workspace,&WorkspaceIndex::changed,this,&MainWindow::refreshLinks);
     connect(editor,&QTextEdit::textChanged,this,[this] {
         if (loading || !active) return;
         refreshTimer.start();
@@ -184,6 +185,7 @@ void MainWindow::updateAppearance()
         ? qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark
         : settings.value("dark",false).toBool();
     style.colors = themeFor(dark,settings.value("family",DefaultFamily).toInt(),settings.value("themeFile").toString());
+    fileIcons.clear();
 #ifdef Q_OS_WIN
     updateWindowFrame();
 #endif
@@ -294,6 +296,7 @@ void MainWindow::trackHeading(int position)
     const auto &offsets=view==Preview ? preview->headingPositions() : headingOffsets;
     const int index=int(std::upper_bound(offsets.cbegin(),offsets.cend(),position)-offsets.cbegin())-1;
     if (outline->currentRow() != index) outline->setCurrentRow(index);
+    fitSectionButton();
 }
 
 void MainWindow::refreshDocument()
@@ -332,6 +335,7 @@ void MainWindow::refreshDocument()
             preview->verticalScrollBar()->setValue(mappedScroll(editor->verticalScrollBar()->value(),false));
     }
     refreshOutline();
+    refreshLinks();
     updateProgress();
     if (!loading && view!=Preview && editor->viewport()->rect().intersects(editor->cursorRect()))
         updateCursor();
@@ -379,6 +383,7 @@ void MainWindow::refreshOutline()
         }
     }
     outline->setUpdatesEnabled(true);
+    fitSectionButton();
 }
 
 void MainWindow::updateProgress()
@@ -530,7 +535,13 @@ void MainWindow::toggleFocus()
 
 void MainWindow::togglePanel()
 {
-    if (focused) toggleFocus();
+    if (focused) {
+        toggleFocus();
+        if (!sidebar->isHidden()) {
+            focusSidebar();
+            return;
+        }
+    }
     if (floatingDrawer) showDrawer(nullptr);
     if (overlay) floating = !floating;
     else {
@@ -546,17 +557,21 @@ void MainWindow::showSidebar(int section, bool reveal)
 {
     fileSection->setChecked(section == 0);
     outlineSection->setChecked(section == 1);
+    linkSection->setChecked(section == 2);
     sidePages->setCurrentIndex(section);
     if (!reveal) return;
     settings.setValue("sidebarSection",section);
     if (expandedGraph) expandGraph();
     if (sidebar->isHidden()) togglePanel();
+    else refreshLinks();
     focusSidebar();
 }
 
 void MainWindow::focusSidebar()
 {
-    if (sidePages->currentIndex() == 1) {
+    if (sidePages->currentIndex() == 2) {
+        linkList->setFocus();
+    } else if (sidePages->currentIndex() == 1) {
         if (outline->currentItem()) outline->scrollToItem(outline->currentItem());
         outline->setFocus();
     } else if (documents->isVisible()) {
@@ -632,7 +647,20 @@ void MainWindow::fitLayout()
     action["panel"]->setChecked(open);
     action["focus"]->setChecked(focused);
     sidebar->setFixedWidth(side);
+    const auto sections={fileSection,outlineSection,linkSection};
+    int labels=24+32+4*3; // padding, search and spacing
+    for (auto *section : sections) {
+        auto font=section->font();
+        font.setWeight(QFont::DemiBold);
+        labels+=QFontMetrics(font).horizontalAdvance(section->text())+16;
+    }
+    for (auto *section : sections) {
+        section->setToolButtonStyle(side<labels ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextOnly);
+        section->setToolTip(side<labels ? section->text() : QString{});
+    }
+    const bool revealing = open && sidebar->isHidden();
     sidebar->setVisible(open);
+    if (revealing && sidePages->currentIndex() == 2) refreshLinks();
     fitDrawer();
     overlayShade->setVisible(floating || floatingDrawer);
     if (floating || floatingDrawer) {
@@ -669,6 +697,7 @@ void MainWindow::fitLayout()
     statsLabel->setVisible(!active || !active->previewOnly || space >= 620);
     encodingLabel->setVisible(space >= 790 && (!active || !active->previewOnly));
     posLabel->setVisible(space >= 550 && view != Preview);
+    fitSectionButton();
     fitFileAction();
 }
 

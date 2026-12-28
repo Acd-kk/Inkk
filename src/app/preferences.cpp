@@ -1,4 +1,7 @@
 #include "mainwindow.h"
+#include "shortcutsettings.h"
+#include "typographysettings.h"
+#include "ui/formcontrols.h"
 #include "integrations/desktop.h"
 #include "ui/appearance.h"
 #include "ui/dialog.h"
@@ -6,28 +9,164 @@
 #include <QButtonGroup>
 #include <QPainterPath>
 #include <QStyleHints>
-#include <QCompleter>
 #include <QGridLayout>
 #include <QApplication>
 #include <QCheckBox>
-#include <QComboBox>
 #include <QFileDialog>
-#include <QFontDatabase>
 #include <QFormLayout>
-#include <QHeaderView>
-#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
-#include <QSpinBox>
 #include <QStackedWidget>
-#include <QTableWidget>
+#include <QStyledItemDelegate>
+#include <utility>
 
 namespace inkk {
 namespace {
+
+// The same four destinations form a sidebar or a row of centered tabs.
+class PageLabel final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index) const override
+    {
+        const auto *list=qobject_cast<const QListWidget *>(option.widget);
+        if (!list || list->flow()==QListView::TopToBottom)
+            return QStyledItemDelegate::paint(p,option,index);
+        auto item=option;
+        initStyleOption(&item,index);
+        const auto icon=item.icon;
+        const auto label=item.text;
+        item.icon={};
+        item.text.clear();
+        p->save();
+        list->style()->drawControl(QStyle::CE_ItemViewItem,&item,p,list);
+        const auto colors=list->window()->property("menuPalette").value<QPalette>();
+        const bool selected=option.state.testFlag(QStyle::State_Selected);
+        p->setPen(selected ? colors.link().color() : colors.text().color());
+        p->setFont(item.font);
+        const int w=p->fontMetrics().horizontalAdvance(label);
+        const int space=icon.isNull() ? 0 : label.isEmpty() ? 17 : 23;
+        const int x=item.rect.x()+(item.rect.width()-w-space)/2;
+        if (!icon.isNull()) icon.paint(p,x,item.rect.y()+(item.rect.height()-17)/2,17,17);
+        p->drawText(QRect(x+space,item.rect.y(),w+2,item.rect.height()),Qt::AlignLeft|Qt::AlignVCenter,label);
+        p->restore();
+    }
+};
+
+class SettingsBody final : public QWidget
+{
+public:
+    QListWidget *navigation=new QListWidget;
+    QStackedWidget *pages=new QStackedWidget;
+
+    SettingsBody()
+    {
+        layout=new QHBoxLayout(this);
+        layout->setContentsMargins(0,0,0,0);
+        navigation->setObjectName("settingsPages");
+        navigation->setItemDelegate(new PageLabel(navigation));
+        navigation->setSpacing(2);
+        navigation->viewport()->setCursor(Qt::PointingHandCursor);
+        navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        navigation->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        navigation->setWrapping(false);
+        navigation->setIconSize({17,17});
+        pages->setObjectName("preferencesStack");
+        layout->addWidget(navigation);
+        layout->addWidget(pages,1);
+        connect(navigation,&QListWidget::currentRowChanged,pages,&QStackedWidget::setCurrentIndex);
+    }
+
+    // Let the sidebar collapse before the top tabs take over.
+    QSize minimumSizeHint() const override { return {320,140}; }
+
+    void updateNavigation(const Theme &theme)
+    {
+        color=theme.ink;
+        arrange();
+    }
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        arrange();
+    }
+private:
+    QBoxLayout *layout;
+    QColor color;
+    void arrange()
+    {
+        if (!navigation->count() || !color.isValid()) return;
+        const bool compact=width()<648 || height()<216;
+        const int cell=(width()-14)/navigation->count()-5;
+        const QList<Glyph> glyphs{Glyph::Sun,Glyph::Settings,Glyph::Edit,Glyph::Command};
+        int labelWidth=0;
+        for (int i=0;i<navigation->count();++i) {
+            auto *item=navigation->item(i);
+            if (!item->data(Qt::AccessibleTextRole).isValid()) item->setData(Qt::AccessibleTextRole,item->text());
+            labelWidth=qMax(labelWidth,fontMetrics().horizontalAdvance(item->data(Qt::AccessibleTextRole).toString()));
+        }
+        const bool iconsOnly=compact && cell<labelWidth+12;
+        const bool textOnly=compact && !iconsOnly && cell<labelWidth+36;
+        const int rail=qBound(140,labelWidth+62,188);
+        layout->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        layout->setSpacing(compact ? 10 : 24);
+        navigation->setFlow(compact ? QListView::LeftToRight : QListView::TopToBottom);
+        navigation->setMinimumSize(compact ? QSize(0,52) : QSize(rail,0));
+        navigation->setMaximumSize(compact ? QSize(QWIDGETSIZE_MAX,52) : QSize(rail,QWIDGETSIZE_MAX));
+        for (int i=0;i<navigation->count();++i) {
+            auto *item=navigation->item(i);
+            const auto text=item->data(Qt::AccessibleTextRole).toString();
+            item->setText(iconsOnly?QString():text);
+            item->setToolTip(iconsOnly?text:QString());
+            item->setIcon(textOnly ? QIcon() : icon(glyphs.at(i),color,17));
+            item->setSizeHint(compact ? QSize(cell,36) : QSize(0,38));
+        }
+    }
+};
+
+class WritingOptions final : public QWidget
+{
+public:
+    WritingOptions() : grid(new QGridLayout(this))
+    {
+        grid->setContentsMargins(0,0,0,0);
+        grid->setHorizontalSpacing(30);
+        grid->setVerticalSpacing(6);
+    }
+    void addRow(PreferenceSwitch *option)
+    {
+        options.append(option);
+        grid->addWidget(option,options.size()-1,0);
+    }
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        int required=0;
+        for (auto *option : std::as_const(options))
+            required=qMax(required,option->sizeHint().width());
+        const int next=width()>=2*required+grid->horizontalSpacing() ? 2 : 1;
+        if (next==columns) return;
+        columns=next;
+        for (int i=0;i<options.size();++i) {
+            grid->removeWidget(options.at(i));
+            grid->addWidget(options.at(i),i/columns,i%columns);
+        }
+        grid->setColumnStretch(0,1);
+        grid->setColumnStretch(1,columns==2 ? 1 : 0);
+    }
+private:
+    QList<PreferenceSwitch *> options;
+    QGridLayout *grid;
+    int columns=1;
+};
 
 class ThemeButton final : public QAbstractButton
 {
@@ -36,6 +175,7 @@ public:
     {
         setText(title);
         setAccessibleName(title);
+        setToolTip(title);
         setObjectName("theme."+QString::number(id));
         setCheckable(true);
         setCursor(Qt::PointingHandCursor);
@@ -43,15 +183,16 @@ public:
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
         setMinimumWidth(90);
     }
-    QSize sizeHint() const override {return {134,126};}
+    QSize sizeHint() const override { return {134,qMax(96,fontMetrics().height()+78)}; }
 
 protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const auto paper=palette().color(QPalette::Base);
-        const auto ink=palette().color(QPalette::Text);
+        const auto colors=window()->property("menuPalette").value<QPalette>();
+        const auto paper=colors.base().color();
+        const auto ink=colors.text().color();
         const bool selected=isChecked();
         const auto accent=paper.lightnessF()<.48 ? dark.accent : light.accent;
         const QRectF outer=QRectF(rect()).adjusted(1.5,1.5,-1.5,-1.5);
@@ -60,7 +201,7 @@ protected:
         p.setPen(QPen(edge,selected?2:1));
         p.setBrush(selected ? light.mix(paper,accent,.07) : paper);
         p.drawRoundedRect(outer,10,10);
-        const auto sample=outer.adjusted(8,8,-8,-36);
+        const auto sample=outer.adjusted(7,7,-7,-32);
         p.save();
         QPainterPath clip;
         clip.addRoundedRect(sample,5,5);
@@ -72,27 +213,26 @@ protected:
             const auto left=x+9;
             p.setFont(interfaceFont({},18));
             p.setPen(t.title);
-            p.drawText(QRectF(left,y+7,w-15,23),Qt::AlignLeft|Qt::AlignVCenter,"Aa");
+            p.drawText(QRectF(left,y+3,w-15,23),Qt::AlignLeft|Qt::AlignVCenter,"Aa");
             p.setPen(Qt::NoPen);
             p.setBrush(t.accent);
-            p.drawRoundedRect(QRectF(left,y+34,(w-14)*.60,4),2,2);
+            p.drawRoundedRect(QRectF(left,y+27,(w-14)*.60,4),2,2);
             p.setBrush(t.mix(t.paper,t.ink,.31));
-            p.drawRoundedRect(QRectF(left,y+46,w-18,3),1.5,1.5);
-            p.drawRoundedRect(QRectF(left,y+54,w-22,3),1.5,1.5);
-            p.drawRoundedRect(QRectF(left,y+62,(w-18)*.65,3),1.5,1.5);
+            p.drawRoundedRect(QRectF(left,y+37,w-18,3),1.5,1.5);
+            p.drawRoundedRect(QRectF(left,y+45,(w-18)*.7,3),1.5,1.5);
         }
         p.restore();
         p.setPen(QPen(light.mix(paper,ink,.11),1));
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(sample,5,5);
-        const auto caption=QRect(13,height()-34,width()-40,27);
+        const auto caption=QRect(12,height()-31,width()-38,26);
         p.setFont(font());
         p.setPen(ink);
         p.drawText(caption,Qt::AlignVCenter|Qt::AlignLeft,fontMetrics().elidedText(text(),Qt::ElideRight,caption.width()));
         p.setPen(Qt::NoPen);
         p.setBrush(selected ? accent : light.mix(paper,ink,.14));
-        p.drawEllipse(QPointF(width()-20,height()-20),7,7);
-        if (selected) inkk::icon(Glyph::Check,paper,11).paint(&p,width()-26,height()-26,12,12);
+        p.drawEllipse(QPointF(width()-20,height()-17),7,7);
+        if (selected) inkk::icon(Glyph::Check,paper,11).paint(&p,width()-26,height()-23,12,12);
     }
 private:
     Theme light,dark;
@@ -106,20 +246,11 @@ void MainWindow::preferences(int page)
     box.setObjectName("preferences");
     auto *layout = box.column();
     layout->setSpacing(14);
-    auto *row = new QHBoxLayout;
-    layout->addLayout(row,1);
-    row->setSpacing(18);
-    auto *list = new QListWidget;
-    list->setObjectName("settingsPages");
+    auto *body=new SettingsBody;
+    layout->addWidget(body,1);
+    auto *list=body->navigation;
     list->setAccessibleName(tr("设置"));
-    list->setFixedWidth(width()<870?127:164);
-    list->viewport()->setCursor(Qt::PointingHandCursor);
-    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    list->setSpacing(2);
-    row->addWidget(list);
-    auto *pages = new QStackedWidget;
-    row->addWidget(pages,1);
-    connect(list,&QListWidget::currentRowChanged,pages,&QStackedWidget::setCurrentIndex);
+    auto *pages=body->pages;
     auto add = [&](QString name) {
         auto *item = new QListWidgetItem(name,list);
         item->setSizeHint({0,40});
@@ -130,23 +261,24 @@ void MainWindow::preferences(int page)
         auto *form = new QFormLayout(content);
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         form->setHorizontalSpacing(20);
-        form->setVerticalSpacing(12);
-        form->setContentsMargins(2,5,10,8);
+        form->setVerticalSpacing(9);
+        form->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        form->setContentsMargins(2,3,12,6);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         area->setWidget(content);
         pages->addWidget(area);
         return form;
     };
     auto section = [&](QFormLayout *layout, QString text) {
         auto *title = new QLabel(text);
-        auto f = font();
-        f.setWeight(QFont::DemiBold);
-        f.setPixelSize(16);
-        title->setFont(f);
+        title->setObjectName("settingsTitle");
+        if (layout->rowCount()) title->setContentsMargins(0,12,0,2);
         layout->addRow(title);
     };
     QHash<QString,QCheckBox *> checks;
-    auto check = [&](QFormLayout *form, QString key, QString title,bool enabled=false){
-        auto *box = new QCheckBox(title);
+    auto check = [&](auto *form, QString key, QString title,bool enabled=false){
+        auto *box = new PreferenceSwitch(title);
         box->setObjectName("option."+key);
         box->setChecked(settings.value(key,enabled).toBool());
         form->addRow(box);
@@ -154,7 +286,7 @@ void MainWindow::preferences(int page)
     };
     auto *appearance=add(tr("外观"));
     section(appearance,tr("外观"));
-    auto *language=new QComboBox;
+    auto *language=new ChoiceField;
     language->setObjectName("option.language");
     language->addItem("简体中文","zh_CN");
     language->addItem("繁體中文","zh_TW");
@@ -231,7 +363,7 @@ void MainWindow::preferences(int page)
     check(general,"tray",tr("关闭窗口时收进系统托盘"));
 #ifdef Q_OS_WIN
     check(general,"peek",tr("在资源管理器或桌面选中文件，按空格预览"));
-    auto *rightClick = new QCheckBox(tr("添加到当前用户的文件夹右键菜单"));
+    auto *rightClick = new PreferenceSwitch(tr("添加到当前用户的文件夹右键菜单"));
     const bool sandbox=qApp->property("inkkDemo").toBool();
     const bool hadMenu = !sandbox && desktop->shellMenu();
     rightClick->setEnabled(!sandbox);
@@ -244,102 +376,35 @@ void MainWindow::preferences(int page)
 #endif
 
     auto *writing = add(tr("编辑器"));
-    section(writing,tr("字体与排版"));
-    QHash<QString,QComboBox *> fonts;
-    const auto installed = QFontDatabase::families();
-    auto chooseFont = [&](const QString &key,const QString &label) {
-        auto *c = new QComboBox;
-        c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        c->addItem(tr("使用默认字体"),QString());
-        for (const auto &s : installed)
-            if (!s.startsWith('@')) c->addItem(s,s);
-        c->setCurrentIndex(qMax(0,c->findData(settings.value(key).toString())));
-        c->setEditable(true);
-        c->setObjectName("font."+key);
-        c->setInsertPolicy(QComboBox::NoInsert);
-        c->completer()->setCompletionMode(QCompleter::PopupCompletion);
-        c->completer()->setCaseSensitivity(Qt::CaseInsensitive);
-        c->completer()->setFilterMode(Qt::MatchContains);
-        writing->addRow(label,c);
-        fonts.insert(key,c);
-    };
-    chooseFont("uiFont",tr("界面字体"));
-    chooseFont("bodyFont",tr("正文字体"));
-    chooseFont("codeFont",tr("代码字体"));
-    QHash<QString,QSpinBox *> numbers;
-    auto number = [&](QString key,QString label,int value,int min,int max,QString suffix=" px") {
-        auto *spin = new QSpinBox;
-        spin->setRange(min,max);
-        spin->setSuffix(suffix);
-        spin->setValue(value);
-        numbers.insert(key,spin);
-        writing->addRow(label,spin);
-    };
-    number("uiSize",tr("界面字号"),settings.value("uiSize",14).toInt(),12,18);
-    number("font",tr("正文字号"),style.size,12,36);
-    number("leading",tr("行距"),style.leading,120,230," %");
-    number("width",tr("栏宽上限"),style.width,480,1400);
+    auto *typography=new TypographySettings(settings,style);
+    writing->addRow(typography);
     section(writing,tr("写作偏好"));
-    check(writing,"pairs",tr("自动补全成对符号"),true);
-    check(writing,"bubble",tr("选中文字后显示格式浮条"),true);
-    check(writing,"toolbar",tr("常驻格式工具栏"));
-    check(writing,"lineNumbers",tr("源码视图显示行号"),true);
-    check(writing,"progress",tr("显示滚动进度"),false);
-    check(writing,"sync",tr("分栏时双向同步滚动"),true);
-    check(writing,"paragraph",tr("仅突出当前段落"));
-    check(writing,"typewriter",tr("让当前行保持在屏幕中间"));
+    auto *options=new WritingOptions;
+    writing->addRow(options);
+    check(options,"pairs",tr("自动补全成对符号"),true);
+    check(options,"bubble",tr("选中文字后显示格式浮条"),true);
+    check(options,"toolbar",tr("常驻格式工具栏"));
+    check(options,"lineNumbers",tr("源码视图显示行号"),true);
+    check(options,"progress",tr("显示滚动进度"),false);
+    check(options,"sync",tr("分栏时双向同步滚动"),true);
+    check(options,"paragraph",tr("仅突出当前段落"));
+    check(options,"typewriter",tr("让当前行保持在屏幕中间"));
 
     auto *item = new QListWidgetItem(tr("快捷键"),list);
     item->setSizeHint({0,40});
-    auto *keyPage = new QWidget;
-    auto *column = new QVBoxLayout(keyPage);
-    column->setContentsMargins(0,0,0,0);
-    auto *filter = new QLineEdit;
-    filter->setObjectName("keyFilter");
-    filter->setPlaceholderText(tr("搜索操作或快捷键"));
-    filter->setClearButtonEnabled(true);
-    column->addWidget(filter);
-    auto *keys = new QTableWidget(commands.size(),2);
-    keys->setHorizontalHeaderLabels({tr("操作"),tr("快捷键")});
-    keys->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    keys->verticalHeader()->setVisible(false);
-    keys->verticalHeader()->setDefaultSectionSize(40);
-    keys->setShowGrid(false);
-    keys->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    keys->setSelectionMode(QAbstractItemView::NoSelection);
-    column->addWidget(keys,1);
-    auto *reset = new QPushButton(tr("恢复默认快捷键"));
-    column->addWidget(reset,0,Qt::AlignLeft);
-    pages->addWidget(keyPage);
-    QList<QKeySequenceEdit *> edits;
-    for (int i=0;i<commands.size();++i) {
-        auto *a = commands[i];
-        keys->setItem(i,0,new QTableWidgetItem(a->text()));
-        auto *recorder = new QKeySequenceEdit(a->shortcut());
-        recorder->setObjectName("key."+a->property("key").toString());
-        recorder->setMaximumSequenceLength(1);
-        recorder->setClearButtonEnabled(true);
-        connect(recorder,&QKeySequenceEdit::keySequenceChanged,&box,[&box] { box.setError({}); });
-        keys->setCellWidget(i,1,recorder);
-        edits.append(recorder);
-    }
-    connect(filter,&QLineEdit::textChanged,&box,[&](QString query){
-        for (int i=0;i<commands.size();++i) {
-            const auto name = commands[i]->text()+" "+edits[i]->keySequence().toString();
-            keys->setRowHidden(i,!name.contains(query,Qt::CaseInsensitive));
-        }
-    });
-    connect(reset,&QPushButton::clicked,&box,[&] {
-        for (int i=0;i<commands.size();++i)
-            edits[i]->setKeySequence(QKeySequence(commands[i]->property("default").toString()));
+    auto *shortcuts=new ShortcutSettings(commands);
+    pages->addWidget(shortcuts);
+    connect(shortcuts,&ShortcutSettings::changed,&box,[&box] {box.setError({});});
+    connect(shortcuts,&ShortcutSettings::conflict,&box,[&](const QString &message) {
+        list->setCurrentRow(3);
+        box.setError(message);
     });
     auto preview=[&]{
         const bool night=mode->checkedId()==2 ? qApp->styleHints()->colorScheme()==Qt::ColorScheme::Dark
                                              : mode->checkedId()==1;
         const auto t=themeFor(night,family->checkedId(),custom->text().trimmed());
         applyTheme(&box,t);
-        const QList<Glyph> indicators{Glyph::Sun,Glyph::Settings,Glyph::Edit,Glyph::Command};
-        for (int i=0;i<indicators.size();++i) list->item(i)->setIcon(inkk::icon(indicators[i],t.ink,17));
+        body->updateNavigation(t);
         for (int i=0;i<3;++i) mode->button(i)->setIcon(inkk::icon(i==0 ? Glyph::Sun : i==1 ? Glyph::Moon : Glyph::Panel,
                                                    i==mode->checkedId() ? t.paper : t.ink,16));
     };
@@ -352,26 +417,13 @@ void MainWindow::preferences(int page)
     box.addButton(Dialog::Cancel);
     auto *apply=box.addButton(Dialog::Primary,tr("保存"));
     connect(apply,&QPushButton::clicked,&box,[&] {
-        QHash<QString,QString> taken;
-        for (int i=0;i<commands.size();++i) {
-            const auto key = edits[i]->keySequence().toString();
-            if (key.isEmpty()) continue;
-            if (taken.contains(key)) {
-                list->setCurrentRow(3);
-                filter->clear();
-                keys->scrollToItem(keys->item(i,0));
-                box.setError(tr("%1 同时分配给「%2」和「%3」。").arg(key,taken[key],commands[i]->text()));
-                edits[i]->setFocus();
-                return;
-            }
-            taken.insert(key,commands[i]->text());
-        }
-        box.accept();
+        if (shortcuts->validate()) box.accept();
     });
-    box.resize(qMin(996,width()-16),qMin(772,height()-16));
+    const int extra=qMax(0,box.font().pixelSize()-14);
+    box.resize(qBound(464,width()-16,856+extra*16),qBound(380,height()-16,714+extra*10));
     list->setCurrentRow(page);
     preview();
-    if (page == 3) filter->setFocus();
+    if (page == 3) shortcuts->setFocus();
     if (box.exec() != QDialog::Accepted) return;
     settings.setValue("language",language->currentData());
     settings.setValue("family",family->checkedId());
@@ -383,17 +435,8 @@ void MainWindow::preferences(int page)
         settings.setValue(i.key(),value);
         if (auto *a = action.value(i.key())) a->setChecked(value);
     }
-    for (auto i = fonts.cbegin(); i!=fonts.cend(); ++i)
-        settings.setValue(i.key(),i.value()->currentData());
-    for (auto i = numbers.cbegin(); i!=numbers.cend(); ++i)
-        settings.setValue(i.key(),i.value()->value());
-    for (int i=0;i<commands.size();++i) {
-        auto *a = commands[i];
-        const auto seq = edits[i]->keySequence();
-        if (a->shortcut() == seq) continue;
-        a->setShortcut(seq);
-        settings.setValue("keys/"+a->property("key").toString(),seq.toString());
-    }
+    typography->save(settings);
+    shortcuts->save(settings);
     updateAppearance();
     desktop->configure(settings.value("tray").toBool(),settings.value("peek").toBool());
 #ifdef Q_OS_WIN

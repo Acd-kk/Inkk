@@ -7,11 +7,17 @@ target_sources(inkk_core PRIVATE
     app/insert.cpp
     app/language.cpp
     app/language.h
+    app/links.cpp
     app/mainwindow.cpp
     app/mainwindow.h
     app/navigation.cpp
+    app/outline.cpp
     app/preferences.cpp
     app/publishdialog.cpp
+    app/shortcutsettings.cpp
+    app/shortcutsettings.h
+    app/typographysettings.cpp
+    app/typographysettings.h
     app/upload.cpp
     app/windowevents.cpp
     app/windowui.cpp
@@ -37,6 +43,8 @@ target_sources(inkk_core PRIVATE
     documents/session.cpp
     documents/session.h
 
+    editor/linkpopup.cpp
+    editor/linkpopup.h
     editor/markdowneditor.cpp
     editor/markdowneditor.h
     editor/paperlayout.cpp
@@ -57,6 +65,8 @@ target_sources(inkk_core PRIVATE
     integrations/explorer.cpp
     integrations/imagehost.cpp
     integrations/imagehost.h
+    integrations/traymenu.cpp
+    integrations/traymenu.h
     integrations/vault.cpp
     integrations/vault.h
 
@@ -90,14 +100,24 @@ target_sources(inkk_core PRIVATE
     ui/appearance.h
     ui/dialog.cpp
     ui/dialog.h
+    ui/formcontrols.cpp
+    ui/formcontrols.h
+    ui/fontpicker.cpp
+    ui/fontpicker.h
     ui/menustyle.cpp
+    ui/resultdelegate.cpp
+    ui/resultdelegate.h
     ui/searchbar.cpp
     ui/searchbar.h
     ui/theme.cpp
     ui/theme.h
+    ui/workspacetree.cpp
+    ui/workspacetree.h
 
     workspace/graph.cpp
     workspace/graph.h
+    workspace/notelinks.cpp
+    workspace/notelinks.h
     workspace/workspaceindex.cpp
     workspace/workspaceindex.h
 )

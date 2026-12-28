@@ -1,8 +1,7 @@
 #include "graph.h"
+#include "notelinks.h"
 #include "ui/appearance.h"
 #include "documents/session.h"
-#include <QDir>
-#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -12,7 +11,6 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QToolTip>
-#include <QUrl>
 #include <QWheelEvent>
 #include <QtConcurrentRun>
 #include <cmath>
@@ -27,16 +25,12 @@ GraphModel linksFor(const Library &library,const QString &active,const QString &
     QList<Entry> files;
     for (const auto &file : library.files)
         if (isMarkdown(file.path)) files.append(file);
-    QHash<QString,int> aliases;
+    const NoteLinks lookup(files);
     QSet<int> selected;
     const auto key = active.toCaseFolded();
     int focus = -1;
     for (int i=0;i<files.size();++i) {
         const auto &e = files[i];
-        for (auto name : {e.path,e.relative,QFileInfo(e.path).completeBaseName(),e.title}) {
-            name = name.toCaseFolded();
-            if (!aliases.contains(name)) aliases.insert(name,i);
-        }
         const bool current = e.path.toCaseFolded()==key;
         if (current) focus=i;
         all.vertices.append({e.title,e.path,{},0,false,current});
@@ -52,14 +46,7 @@ GraphModel linksFor(const Library &library,const QString &active,const QString &
     };
     for (int i=0;i<files.size();++i) {
         const auto &e = files[i];
-        const auto dir = QFileInfo(e.path).absoluteDir();
-        for (const auto &link : e.links) {
-            const auto ref = QUrl::fromPercentEncoding(link.section('#',0,0).toUtf8()).trimmed().toCaseFolded();
-            if (ref.isEmpty()) continue;
-            auto near = QDir::cleanPath(dir.filePath(ref)).toCaseFolded();
-            const int b = aliases.value(near,aliases.value(near+".md",aliases.value(ref,aliases.value(ref+".md",-1))));
-            edge(i,b);
-        }
+        for (const auto &link : e.links) edge(i,lookup.resolve(e.path,link));
         if (tags) for (const auto &tag : e.tags) {
             const auto id = tag.toCaseFolded();
             if (!tagIds.contains(id)) {

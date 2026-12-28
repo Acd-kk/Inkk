@@ -3,6 +3,8 @@
 #include "ui/appearance.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QEnterEvent>
 #include <QScrollBar>
 #include <QSizeGrip>
 #include <QTabBar>
@@ -11,8 +13,7 @@
 #include <QToolButton>
 #include <QWindow>
 #include <memory>
-#include <string>
-#include <qt_windows.h>
+#include "testdesktop.h"
 
 using namespace inkk;
 
@@ -36,6 +37,41 @@ LRESULT hitWidget(QWidget *widget, QPoint pos)
 {
     const auto pt = screenPosition(widget, pos);
     return hitAt(reinterpret_cast<HWND>(widget->window()->winId()), pt.x, pt.y);
+}
+
+// QWidget::grab() excludes the Windows frame. Capture from the outside top
+// edge to the last client column, omitting the invisible right sizing band.
+QImage captionCorner(HWND hwnd, QSize size)
+{
+    RECT frame{}, client{};
+    POINT origin{};
+    if (!GetWindowRect(hwnd,&frame) || !GetClientRect(hwnd,&client) || !ClientToScreen(hwnd,&origin))
+        return {};
+    const int w = frame.right-frame.left, h = frame.bottom-frame.top;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    auto dc = CreateCompatibleDC(nullptr);
+    if (!dc) return {};
+    void *bits = nullptr;
+    const auto bitmap = CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    QImage corner;
+    if (bitmap) {
+        const auto previous = SelectObject(dc,bitmap);
+        if (PrintWindow(hwnd,dc,PW_RENDERFULLCONTENT)) {
+            GdiFlush();
+            const QImage snapshot(static_cast<const uchar *>(bits),w,h,QImage::Format_RGB32);
+            const int right = origin.x-frame.left+client.right;
+            corner = snapshot.copy(right-size.width(),0,size.width(),size.height());
+        }
+        SelectObject(dc,previous);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(dc);
+    return corner;
 }
 } // namespace
 
@@ -110,6 +146,98 @@ private slots:
             QCOMPARE(hitAt(hwnd, right, top), HTTOPRIGHT);
             QCOMPARE(hitAt(hwnd, left, bottom), HTBOTTOMLEFT);
             QCOMPARE(hitAt(hwnd, right, bottom), HTBOTTOMRIGHT);
+        }
+    }
+
+    void captionButtons_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void captionButtons()
+    {
+        if (!isolated) QSKIP("Requires a private Windows desktop");
+        QFETCH(bool, dark);
+        if (dark) window->findChild<QToolButton *>("theme")->click();
+        QVERIFY(QTest::qWaitForWindowExposed(window.get()));
+        auto *close = window->findChild<QToolButton *>("close");
+        QVERIFY(close);
+        const QPoint center = close->rect().center();
+        QEnterEvent enter(center,close->mapTo(window.get(),center),close->mapToGlobal(center));
+        QApplication::sendEvent(close,&enter);
+        close->repaint();
+        QGuiApplication::sync();
+        const auto scale = window->devicePixelRatioF();
+        // The first PrintWindow on a newly created desktop may precede the
+        // first presented frame. Wait for the paper below the toolbar to paint.
+        const QSize extent = QSize(236,68)*scale;
+        QImage capture;
+        auto painted = [&] {
+            capture = captionCorner(hwnd,extent);
+            return !capture.isNull() && capture.pixelColor(8,extent.height()-5).value()>0;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(painted(),1500);
+        if (qEnvironmentVariableIsSet("INKK_DUMP_SAMPLES")) {
+            QDir().mkpath("gallery");
+            QVERIFY(capture.save(dark ? "gallery/caption-dark.png" : "gallery/caption.png"));
+        }
+        RECT outer{};
+        QVERIFY(GetWindowRect(hwnd,&outer));
+        const auto origin = screenPosition(close,{});
+        QVERIFY2(origin.y - outer.top <= 1,
+                 qPrintable(QString("Extra band above caption: %1 px").arg(origin.y - outer.top)));
+        const auto red = capture.pixelColor(capture.width()-qRound(9*scale),qRound(7*scale));
+        QVERIFY(red.red()>140 && red.green()<85 && red.blue()<85);
+        const int x = capture.width()-qRound(close->width()*scale/2);
+        QCOMPARE(capture.pixelColor(x,1),red);
+        const auto middle = qRound(close->height()*scale/2) + origin.y - outer.top;
+        const auto whiteCross = [&](const QImage &image) {
+            int white = 0;
+            const int radius = qRound(6*scale);
+            for (int y = middle-radius; y<=middle+radius; ++y)
+                for (int i = x-radius; i<=x+radius; ++i)
+                    if (qGray(image.pixel(i,y)) > 218) ++white;
+            return white>5;
+        };
+        QVERIFY2(whiteCross(capture),"Missing white close glyph on hover");
+        close->setDown(true);
+        close->repaint();
+        QGuiApplication::sync();
+        const auto pressed = captionCorner(hwnd,extent);
+        QVERIFY(!pressed.isNull());
+        const auto pressedRed = pressed.pixelColor(x,1);
+        QVERIFY(pressedRed.red() > 100 && pressedRed.red() < red.red() && pressedRed.green() < 85);
+        QVERIFY2(whiteCross(pressed),"Missing white close glyph on press");
+        close->setDown(false);
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(close,&leave);
+        close->repaint();
+        QGuiApplication::sync();
+        const auto idle = captionCorner(hwnd,extent);
+        QVERIFY(!idle.isNull());
+        QCOMPARE(idle.pixelColor(x,1), idle.pixelColor(8,1));
+
+        // A keyboard or touch press may arrive without a preceding hover.
+        QTest::keyPress(close, Qt::Key_Space);
+        QVERIFY(close->isDown());
+        close->repaint();
+        QGuiApplication::sync();
+        const auto keyboard = captionCorner(hwnd,extent);
+        QVERIFY(!keyboard.isNull());
+        QCOMPARE(keyboard.pixelColor(x,1), pressedRed);
+        QVERIFY2(whiteCross(keyboard),"Missing white close glyph on keyboard press");
+        QTest::keyClick(close, Qt::Key_Escape);
+        QTest::keyRelease(close, Qt::Key_Space);
+        QVERIFY(!close->isDown() && window->isVisible());
+        for (const auto *name : {"minimize","maximize","close"}) {
+            auto *button = window->findChild<QToolButton *>(name);
+            QVERIFY(button && !button->accessibleName().isEmpty());
+            QVERIFY(button->toolTip().isEmpty());
+            QCOMPARE(button->mapTo(window.get(),QPoint()).y(),0);
+            QCOMPARE(hitWidget(button,{button->width()/2,3}),HTTOP);
+            QCOMPARE(hitWidget(button,button->rect().center()),HTCLIENT);
         }
     }
 
@@ -242,23 +370,49 @@ private slots:
         }
         QCOMPARE(window->size(), size);
     }
+
+    void restoreFrameGeometry()
+    {
+        if (!isolated) QSKIP("Requires a private Windows desktop");
+        window->setGeometry(48, 56, 632, 412);
+        QCoreApplication::processEvents();
+        const auto initial = window->geometry();
+        const auto saved = window->saveGeometry();
+        auto *maximize = window->findChild<QToolButton *>("maximize");
+        auto *minimize = window->findChild<QToolButton *>("minimize");
+        QVERIFY(minimize && maximize);
+        const auto label = maximize->accessibleName();
+        for (int pass=0; pass<3; ++pass) {
+            window->resize(window->minimumSize());
+            QVERIFY(window->restoreGeometry(saved));
+            maximize->click();
+            QTRY_VERIFY(window->isMaximized());
+            QVERIFY(maximize->accessibleName()!=label && maximize->toolTip().isEmpty());
+            QCOMPARE(hitWidget(maximize,{10,2}),HTCLIENT);
+            maximize->click();
+            QTRY_VERIFY(!window->isMaximized());
+            QCOMPARE(maximize->accessibleName(),label);
+            minimize->click();
+            QTRY_VERIFY(window->isMinimized());
+            window->showNormal();
+            QTRY_VERIFY(!window->isMinimized());
+            QCoreApplication::processEvents();
+            QCOMPARE(window->size(),initial.size());
+            RECT frame{};
+            QVERIFY(GetWindowRect(hwnd,&frame));
+            const auto origin = screenPosition(maximize,{});
+            QVERIFY(origin.y-frame.top<=1);
+            QCOMPARE(hitWidget(maximize,{10,2}), HTTOP);
+        }
+    }
 };
 
 int main(int argc, char *argv[])
 {
-    const auto original = GetThreadDesktop(GetCurrentThreadId());
-    const auto name = L"InkkTest_" + std::to_wstring(GetCurrentProcessId());
-    const auto desk = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-    const bool isolated = desk && SetThreadDesktop(desk);
-    int result;
-    {
-        QApplication app(argc, argv);
-        WindowTest test(isolated);
-        result = QTest::qExec(&test, argc, argv);
-    }
-    if (isolated) SetThreadDesktop(original);
-    if (desk) CloseDesktop(desk);
-    return result;
+    TestDesktop desktop;
+    QApplication app(argc, argv);
+    WindowTest test(desktop.isolated);
+    return QTest::qExec(&test, argc, argv);
 }
 
 #include "window_test.moc"

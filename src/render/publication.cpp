@@ -34,6 +34,7 @@ public:
     Resolve method;
     QHash<QString,int> indices;
     qint64 cost = 0;
+    bool localLinks = false;
 
     int asset(FigureType type, const QString &source)
     {
@@ -70,7 +71,10 @@ public:
             Run r{text.mid(next,until-next)};
             for (const auto &m : std::as_const(opened)) {
                 r.marks |= 1u << uint(m.mark);
-                if (m.mark == Mark::Link || m.mark == Mark::Wiki) r.link = safeUrl(m.target);
+                if (m.mark == Mark::Link || m.mark == Mark::Wiki) {
+                    r.link = safeUrl(m.target);
+                    if (r.link.startsWith('#')) localLinks=true;
+                }
                 if (m.mark == Mark::Footnote) r.link = "#fn-"+slug(m.target);
             }
             result.append(r);
@@ -158,7 +162,8 @@ Publication compose(const QString &source,const QString &directory,const Writing
     c.method = mode;
     auto &parts = c.book.sections;
     const auto m = Manuscript::parse(source);
-    QSet<QString> ids;
+    QHash<QString,int> ids;
+    QHash<QString,QString> titles;
     bool spaced = false;
     for (const auto &block : m.blocks) {
         if (block.kind == Kind::Blank) {
@@ -172,12 +177,9 @@ Publication compose(const QString &source,const QString &directory,const Writing
         if (block.kind == Kind::Number) s.block.info=QString::number(block.ordinal)+".";
         if (block.kind == Kind::Heading) {
             const auto text = withoutMarkup(s.text);
-            auto base = slug(text);
-            if (base.isEmpty()) base = "section";
-            int suffix = 1;
-            s.id = base;
-            while (ids.contains(s.id)) s.id = base+"-"+QString::number(suffix++);
-            ids.insert(s.id);
+            s.id=headingId(text,ids);
+            const auto name=text.toCaseFolded();
+            if (!titles.contains(name)) titles.insert(name,s.id);
             if (c.book.title.isEmpty()) c.book.title = text;
         }
         if (block.kind == Kind::Footnote) s.id = "fn-"+slug(block.info);
@@ -195,6 +197,25 @@ Publication compose(const QString &source,const QString &directory,const Writing
         }
         parts.append(std::move(s));
         spaced = false;
+    }
+    // A link can precede its heading. Resolve the human-readable fragment to
+    // the actual bookmark once all heading IDs, including duplicates, exist.
+    if (c.localLinks) {
+        auto resolve=[&](QList<Run> &runs) {
+            for (auto &run : runs) {
+                if (!run.link.startsWith('#') || run.has(Mark::Footnote)) continue;
+                const auto name=QUrl(run.link).fragment(QUrl::FullyDecoded).trimmed();
+                if (name.isEmpty()) continue;
+                auto id=titles.value(name.toCaseFolded());
+                if (id.isEmpty()) id=slug(name);
+                if (ids.contains(id)) run.link=safeUrl("#"+id);
+            }
+        };
+        for (auto &part : parts) {
+            resolve(part.runs);
+            for (auto &row : part.cells)
+                for (auto &cell : row) resolve(cell);
+        }
     }
     if (c.book.title.isEmpty()) c.book.title = QObject::tr("未命名");
     return std::move(c.book);

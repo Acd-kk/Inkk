@@ -6,6 +6,7 @@
 #include "editor/markdowneditor.h"
 #include "preview/markdownpreview.h"
 #include "ui/searchbar.h"
+#include "ui/workspacetree.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -17,7 +18,6 @@
 #include <QShortcut>
 #include <QTabBar>
 #include <QToolButton>
-#include <QTreeWidget>
 
 namespace inkk {
 
@@ -139,6 +139,8 @@ void MainWindow::registerActions()
     add("panelAlt",tr("切换左侧文件栏"),"Ctrl+\\",[this]{ togglePanel(); });
     add("files",tr("文件列表"),"Ctrl+Shift+1",[this]{showSidebar(0);});
     add("outline",tr("文档大纲"),"Ctrl+Shift+2",[this]{showSidebar(1);});
+    add("links",tr("文档链接"),"Ctrl+Shift+3",[this]{showSidebar(2);});
+    add("jumpHeading",tr("跳转到章节"),"Ctrl+G",[this]{quickOutline();});
     toggle("toolbar",tr("格式工具栏"),{});
     toggle("paragraph",tr("段落聚焦"),"F8");
     toggle("typewriter",tr("打字机模式"),"F9");
@@ -258,7 +260,7 @@ void MainWindow::createMenus()
     entries(submenu(formatMenu,"headingMenu",tr("段落样式")),"body h1 h2 h3 h4 h5 h6");
     entries(formatMenu,"bullet number task quote codeBlock rule");
     auto *views=submenu(moreMenu,"viewMenu",tr("视图"));
-    entries(views,"edit source split preview - panel files outline toolbar - paragraph typewriter focus -");
+    entries(views,"edit source split preview - panel files outline links jumpHeading toolbar - paragraph typewriter focus -");
     entries(submenu(views,"sizeMenu",tr("字号")),"larger smaller resetSize");
     entries(views,"theme");
     auto *viewActions = new QActionGroup(this);

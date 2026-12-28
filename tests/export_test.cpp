@@ -13,6 +13,7 @@
 #include <QTest>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QUrl>
 
 using namespace inkk;
 class ExportTest : public QObject
@@ -95,6 +96,29 @@ flowchart LR
         const auto withoutToc=webPage(doc,false);
         QVERIFY(!withoutToc.contains("<nav>"));
         QVERIFY(!withoutToc.contains("<script>"));
+    }
+
+    void localHeadingLinks()
+    {
+        const auto book=compose("# 操作系统\n\n[[#内存 管理|管理]]、[[#C++|语言]]、[[#小结-1|第二处]]。\n\n"
+            "| 章节 |\n| --- |\n| [标题](#C%23) |\n\n"
+            "## 内存 管理\n\n## C++\n\n## C#\n\n## 小结\n\n## 小结",{},style);
+        QStringList fragments;
+        const auto collect=[&](const QList<Run> &runs) {
+            for (const auto &run : runs)
+                if (!run.link.isEmpty()) fragments.append(QUrl(run.link).fragment(QUrl::FullyDecoded));
+        };
+        for (const auto &part : book.sections) {
+            collect(part.runs);
+            for (const auto &row : part.cells)
+                for (const auto &cell : row) collect(cell);
+        }
+        QCOMPARE(fragments,QStringList({"内存-管理","c","小结-1","c-1"}));
+        const auto html=webPage(book,false);
+        for (const auto &fragment : fragments) {
+            QVERIFY(html.contains("id=\""+fragment+"\""));
+            QVERIFY(html.contains("href=\""+safeUrl("#"+fragment)+"\""));
+        }
     }
 
     void formulasInTables()
@@ -241,6 +265,31 @@ flowchart LR
             const auto im = QImage::fromData(data);
             QCOMPARE(im.width(),980);
             QVERIFY(im.height()>1500);
+        }
+    }
+
+    void paginateLongDocument()
+    {
+        // A heading near a page edge must not invalidate still-unlaid-out
+        // paragraphs. Exercise several such breaks with and without bookmarks.
+        QString markdown;
+        for (int n=1;n<=160;++n)
+            markdown+=QString("## Section %1\n\nParagraph %1 alpha beta gamma alpha beta."
+                              "\n\nThird paragraph in chapter %1\n\n").arg(n);
+        for (bool contents:{false,true}) {
+            const auto path=dir.filePath(contents ? "chapters.pdf" : "plain-chapters.pdf");
+            ExportSettings options;
+            options.contents=contents;
+            const auto result=exportFile(path,markdown,dir.absolutePath(),style,options);
+            QVERIFY2(result.ok(),qPrintable(result.error));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const auto data=file.readAll();
+            const auto pages=data.count("/Type /Page")-data.count("/Type /Pages");
+            // Even with zero paragraph gaps, 480 lines of at least 26 px
+            // need 13 or more pages in the 990.5 px printable A4 area.
+            QVERIFY2(pages>=13,qPrintable(QString("PDF truncated to %1 pages").arg(pages)));
+            QCOMPARE(data.contains("/UseOutlines"),contents);
         }
     }
 

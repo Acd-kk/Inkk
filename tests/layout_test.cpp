@@ -1,15 +1,126 @@
 #include "editor/markdowneditor.h"
 #include "editor/paperlayout.h"
+#include <QDir>
+#include <QInputMethodEvent>
+#include <QPainter>
 #include <QRandomGenerator>
 #include <QScrollBar>
 #include <QTest>
 
 using namespace inkk;
 
+namespace {
+QImage renderPage(PaperLayout *paper, int caret, qreal scale, const QColor &background)
+{
+    QImage image((paper->documentSize()*scale).toSize(),QImage::Format_RGB32);
+    image.setDevicePixelRatio(scale);
+    image.fill(background);
+    QPainter painter(&image);
+    QAbstractTextDocumentLayout::PaintContext context;
+    context.cursorPosition=caret;
+    paper->draw(&painter,context);
+    return image;
+}
+
+QRect changedPixels(const QImage &a,const QImage &b)
+{
+    QRect result;
+    for (int y=0;y<a.height();++y) {
+        const auto *p=reinterpret_cast<const QRgb *>(a.constScanLine(y));
+        const auto *q=reinterpret_cast<const QRgb *>(b.constScanLine(y));
+        for (int x=0;x<a.width();++x)
+            if (p[x]!=q[x]) result|=QRect(x,y,1,1);
+    }
+    return result;
+}
+} // namespace
+
 class LayoutTest: public QObject
 {
     Q_OBJECT
 private slots:
+    void textCaret()
+    {
+        MarkdownEditor edit;
+        edit.setAttribute(Qt::WA_DontShowOnScreen);
+        edit.resize(530,300);
+        edit.show();
+        const QString text="固定大小划分，按需分配内存。";
+        edit.load(text);
+        auto *paper=static_cast<PaperLayout *>(edit.document()->documentLayout());
+        for (bool dark : {false,true}) {
+            edit.setAppearance(dark,18);
+            QCoreApplication::processEvents();
+            const auto theme=edit.writingStyle().colors;
+            const auto line=edit.document()->begin().layout()->lineAt(0);
+            const auto mid=paper->rectFor(0).top()+line.y()+line.height()/2;
+            for (qreal scale : {1.5,1.,1.25,1.75,2.}) {
+                const auto base=renderPage(paper,-1,scale,theme.paper);
+                const auto on=renderPage(paper,3,scale,theme.paper);
+                auto stroke=changedPixels(base,on);
+                if (scale==1.5 && qEnvironmentVariableIsSet("INKK_DUMP_SAMPLES")) {
+                    QDir().mkpath("gallery");
+                    const auto sample=on.copy(0,qRound(mid*scale)-38,qRound(305*scale),76);
+                    QVERIFY(sample.save(dark?"gallery/caret-dark.png":"gallery/caret.png"));
+                    qInfo() << "caret" << stroke << "line" << line.height() << "ascent" << line.ascent()
+                            << "midpoint" << mid*scale << "x" << line.cursorToX(3)*scale;
+                }
+                QCOMPARE(stroke.width(),qRound(scale));
+                QVERIFY(qAbs(stroke.height()-18*scale)<=2);
+                QVERIFY(qAbs(stroke.center().y()-mid*scale)<3*scale);
+                QVERIFY(qAbs(stroke.center().x()-line.cursorToX(3)*scale)<=1.5);
+                QCOMPARE(on.pixelColor(stroke.center()),theme.accent);
+            }
+        }
+        QCOMPARE(edit.source(),text);
+        QVERIFY(!edit.document()->isModified());
+    }
+
+    void caretFollowsLayout()
+    {
+        MarkdownEditor edit;
+        edit.setAttribute(Qt::WA_DontShowOnScreen);
+        edit.resize(370,440);
+        edit.show();
+        const QString text="# 内存分配\n\n- 第一项\n\n"+QString("内存与线程 memory ").repeated(9);
+        edit.load(text);
+        auto *paper=static_cast<PaperLayout *>(edit.document()->documentLayout());
+        auto strokeAt=[&](int cursor) {
+            const auto background=edit.writingStyle().colors.paper;
+            const auto blank=renderPage(paper,-1,1.5,background);
+            return changedPixels(blank,renderPage(paper,cursor,1.5,background));
+        };
+        for (int em : {12,18,26,36}) {
+            edit.setAppearance(false,em);
+            const auto heading=strokeAt(2);
+            QCOMPARE(heading.height(),qRound(edit.writingStyle().headingSize(1)*1.5));
+            const int gap=edit.document()->findBlockByNumber(1).position();
+            const auto blank=strokeAt(gap);
+            QVERIFY(blank.height()>0 && blank.height()<=qCeil(paper->rectFor(1).height()*1.5));
+            const auto item=strokeAt(gap+3);
+            QCOMPARE(item.height(),qRound(em*1.5));
+            const auto tail=edit.document()->lastBlock();
+            const auto last=tail.layout()->lineForTextPosition(tail.length()-1);
+            QVERIFY(last.lineNumber()>0);
+            const auto end=strokeAt(text.size());
+            QVERIFY(qAbs(end.center().x()-last.cursorToX(tail.length()-1)*1.5)<2);
+            QVERIFY(qAbs(end.center().y()-(paper->rectFor(4).top()+last.y()+last.height()/2)*1.5)<em*.25);
+        }
+        edit.configure(edit.writingStyle(),{},false,false,false);
+        QCOMPARE(strokeAt(2).height(),54);
+        edit.setAppearance(false,18);
+        edit.load("正文");
+        edit.moveCursor(QTextCursor::End);
+        QInputMethodEvent preedit("pin",{{QInputMethodEvent::Cursor,2,1,{}}});
+        QApplication::sendEvent(&edit,&preedit);
+        const auto stroke=strokeAt(-4);
+        const auto line=edit.document()->begin().layout()->lineAt(0);
+        QCOMPARE(stroke.width(),2);
+        QCOMPARE(stroke.height(),27);
+        QVERIFY(qAbs(stroke.center().x()-line.cursorToX(4)*1.5)<2);
+        QCOMPARE(edit.source(),"正文");
+    }
+
     void syntaxFamilies()
     {
         WritingStyle style;

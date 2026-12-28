@@ -2,9 +2,9 @@
 #include "export/export.h"
 #include "editor/markdowneditor.h"
 #include "ui/dialog.h"
+#include "ui/formcontrols.h"
 
 #include <QCheckBox>
-#include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -12,7 +12,6 @@
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QSpinBox>
 #include <QStandardPaths>
 #include <QThreadPool>
 #include <QtConcurrentRun>
@@ -28,6 +27,9 @@ void MainWindow::publish(const QString &format)
     box.setMinimumWidth(476);
     auto *layout = new QFormLayout(box.body());
     layout->setContentsMargins(0,0,0,0);
+    layout->setHorizontalSpacing(22);
+    layout->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+    layout->setRowWrapPolicy(QFormLayout::WrapLongRows);
     layout->setVerticalSpacing(15);
     auto *label = new QLabel(active->title());
     label->setTextFormat(Qt::PlainText);
@@ -35,29 +37,30 @@ void MainWindow::publish(const QString &format)
     label->setObjectName("status");
     label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     layout->addRow(label);
-    auto *type = new QComboBox;
+    auto *type = new ChoiceField;
     type->setObjectName("exportFormat");
     type->addItem(tr("PDF 文档"),"pdf");
     type->addItem(tr("Word 文档"),"docx");
     type->addItem(tr("独立 HTML 网页"),"html");
     type->addItem(tr("PNG 长图"),"png");
     layout->addRow(tr("文件格式"),type);
-    auto *theme = new QComboBox;
+    auto *theme = new ChoiceField;
     theme->addItems({tr("浅色纸张"),tr("当前主题")});
     theme->setCurrentIndex(settings.value("export/theme",0).toInt());
     layout->addRow(tr("排版配色"),theme);
     auto *toc = new QCheckBox(tr("生成章节目录"));
     toc->setChecked(settings.value("export/toc",true).toBool());
     layout->addRow(toc);
-    auto *width = new QSpinBox;
-    width->setRange(480,1920);
-    width->setSingleStep(40);
-    width->setValue(settings.value("export/width",1080).toInt());
-    width->setSuffix(" px");
-    auto *scale = new QComboBox;
+    auto *width = new NumberField("exportWidth",tr("长图宽度"),480,1920,
+                                  settings.value("export/width",1080).toInt()," px",40);
+    auto *widthRow = new QHBoxLayout;
+    widthRow->setSpacing(14);
+    widthRow->addWidget(new ValueSlider(width),1);
+    widthRow->addWidget(width);
+    auto *scale = new ChoiceField;
     scale->addItems({"1×","2×","3×"});
     scale->setCurrentIndex(settings.value("export/scale",1).toInt());
-    layout->addRow(tr("长图宽度"),width);
+    layout->addRow(tr("长图宽度"),widthRow);
     layout->addRow(tr("清晰度"),scale);
     auto *tip = new QLabel;
     tip->setObjectName("status");
@@ -72,7 +75,7 @@ void MainWindow::publish(const QString &format)
     auto update = [&] {
         const auto key = type->currentData().toString();
         tip->setText(descriptions.value(key));
-        layout->setRowVisible(width,key=="png");
+        layout->setRowVisible(widthRow,key=="png");
         layout->setRowVisible(scale,key=="png");
         layout->setRowVisible(toc,key=="pdf" || key=="html");
         toc->setText(key=="pdf" ? tr("生成章节书签") : tr("包含可跳转的目录"));

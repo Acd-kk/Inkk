@@ -2,9 +2,9 @@
 #include "documents/documentio.h"
 #include "integrations/vault.h"
 #include "ui/dialog.h"
+#include "ui/formcontrols.h"
 
 #include <QCheckBox>
-#include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFormLayout>
@@ -28,7 +28,9 @@ void AssistantPanel::configure()
     auto *form = new QFormLayout(box.body());
     form->setContentsMargins(0,0,0,0);
     form->setVerticalSpacing(14);
-    auto *provider = new QComboBox;
+    form->setHorizontalSpacing(20);
+    form->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+    auto *provider = new ChoiceField;
     provider->setObjectName("chatProvider");
     int selected=0;
     auto preset=[&](QString name,Provider type,QString base) {

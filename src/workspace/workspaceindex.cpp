@@ -1,4 +1,5 @@
 #include "workspaceindex.h"
+#include "notelinks.h"
 #include "markdown/markup.h"
 #include "documents/session.h"
 
@@ -7,7 +8,6 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QRegularExpression>
-#include <QUrl>
 #include <QtConcurrentRun>
 
 namespace inkk {
@@ -15,32 +15,44 @@ namespace inkk {
 Entry indexText(const QString &path, const QString &relative, const QString &text)
 {
     if (!isMarkdown(path)) return {path, relative, QFileInfo(path).fileName(), text};
-    Entry entry{path, relative, QFileInfo(path).completeBaseName(), text};
-    static const QRegularExpression tags(R"((?:^|[\s\(（])#([\p{L}\p{N}_/-]+))");
     const auto book = Manuscript::parse(text);
-    bool found = false;
+    auto entry = indexNoteOutline(path,relative,text,book);
+    indexNoteLinks(entry,book);
+    return entry;
+}
+
+Entry indexNoteOutline(const QString &path,const QString &relative,const QString &text,const Manuscript &book)
+{
+    Entry entry{path,relative,QFileInfo(path).completeBaseName(),text};
+    entry.headings = book.headings();
+    if (!entry.headings.isEmpty())
+        entry.title = entry.headings.front().text.left(140);
+    return entry;
+}
+
+void indexNoteLinks(Entry &entry,const Manuscript &book)
+{
+    static const QRegularExpression tags(R"((?:^|[\s\(（])#([\p{L}\p{N}_/-]+))");
+    entry.tags.clear();
+    entry.references.clear();
+    entry.links.clear();
     for (const auto &b : book.blocks) {
         if (b.kind == Kind::Code || b.kind == Kind::Diagram || b.kind == Kind::Metadata || b.kind == Kind::Math)
             continue;
-        if (!found && b.kind == Kind::Heading) {
-            const auto title = withoutMarkup(book.content(b));
-            if (!title.isEmpty()) {
-                entry.title = title.left(140);
-                found = true;
-            }
-        }
         for (int i = b.first; i <= b.last; ++i) {
             const auto &line = book.lines[i];
+            if (!line.contains('[') && !line.contains('#')) continue;
             const auto spans = inlineSpans(line);
             for (const auto &s : spans)
-                if ((s.mark == Mark::Wiki || s.mark == Mark::Link)
-                    && !s.target.startsWith('#') && !s.target.contains("://"))
+                if ((s.mark == Mark::Wiki || s.mark == Mark::Link) && isNoteTarget(s.target)) {
                     entry.links.append(s.target);
+                    entry.references.append({s.target,book.offsets[i]+s.start});
+                }
             auto matches = tags.globalMatch(line);
             while (matches.hasNext()) {
                 const auto m = matches.next();
                 const bool markup = std::any_of(spans.cbegin(), spans.cend(), [&](const Span &s) {
-                    return (s.mark == Mark::Link || s.mark == Mark::Code)
+                    return (s.mark == Mark::Link || s.mark == Mark::Wiki || s.mark == Mark::Code)
                         && m.capturedStart(1) >= s.start && m.capturedStart(1) < s.end;
                 });
                 if (!markup) entry.tags.append(m.captured(1));
@@ -49,32 +61,11 @@ Entry indexText(const QString &path, const QString &relative, const QString &tex
     }
     entry.tags.removeDuplicates();
     entry.links.removeDuplicates();
-    return entry;
 }
 
 int Library::resolve(const QString &from, const QString &reference) const
 {
-    auto ref = QUrl::fromPercentEncoding(reference.toUtf8()).section('#', 0, 0).trimmed();
-    if (ref.isEmpty() || ref.contains("://")) return -1;
-    const auto local = QDir::cleanPath(QFileInfo(from).absoluteDir().filePath(ref));
-    int candidate = -1, best = 0;
-    const bool explicitSuffix = !QFileInfo(ref).suffix().isEmpty();
-    for (int i = 0; i < files.size(); ++i) {
-        const auto &e = files[i];
-        int score = 0;
-        if (e.path.compare(local, Qt::CaseInsensitive) == 0) score = explicitSuffix ? 7 : 5;
-        else if (e.path.compare(local + ".md", Qt::CaseInsensitive) == 0) score = 6;
-        else if (e.relative.compare(ref, Qt::CaseInsensitive) == 0) score = explicitSuffix ? 5 : 3;
-        else if (e.relative.compare(ref + ".md", Qt::CaseInsensitive) == 0) score = 4;
-        else if (e.title.compare(ref, Qt::CaseInsensitive) == 0 ||
-                 (isMarkdown(e.path) && QFileInfo(e.path).completeBaseName().compare(ref, Qt::CaseInsensitive) == 0))
-            score = isMarkdown(e.path) ? 2 : 1;
-        if (score > best) {
-            candidate = i;
-            best = score;
-        }
-    }
-    return candidate;
+    return NoteLinks(files).resolve(from,reference);
 }
 
 Library scanFolder(const QString &folder, bool hidden, const Library &previous, const QSet<QString> &invalidated)

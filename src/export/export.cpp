@@ -91,6 +91,10 @@ QByteArray toPdf(const Publication &book, const ExportSettings &opts, ExportResu
         QTextDocument doc;
         typesetDocument(&doc,book,page.width());
         doc.setPageSize(page);
+        // Qt lays out long documents lazily. Changing a heading's format
+        // before the initial pagination finishes can leave every following
+        // text block at zero height, silently dropping the end of the PDF.
+        doc.documentLayout()->documentSize();
         // Keep headings together with at least the first line of the section.
         for (auto b=doc.begin(); b.isValid() && b.next().isValid(); b=b.next()) {
             auto f = b.blockFormat();

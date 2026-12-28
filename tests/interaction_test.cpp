@@ -489,6 +489,33 @@ private slots:
         QTRY_VERIFY(fullyVisible());
     }
 
+    void sectionButtonDoesNotCoverViewControls()
+    {
+        const QString source="# A\n\n正文\n\n## "+QString("中文与 English 的长标题 ").repeated(12);
+        editor->insertPlainText(source);
+        auto *section=button("sectionJump");
+        auto *mode=button("mode0");
+        QTRY_VERIFY(section->isVisible() && outline->count()==2);
+        const auto separated=[&] {
+            return section->geometry().right()<mode->geometry().left();
+        };
+        editor->jumpTo(0);
+        QCoreApplication::processEvents();
+        QVERIFY(separated());
+        // An immediate click must still reach the mode button before the next
+        // event loop iteration lays out newly visible or wider controls.
+        editor->jumpTo(source.indexOf("##"));
+        QCOMPARE(outline->currentRow(),1);
+        QVERIFY(separated());
+        w->resize(480,340);
+        QCoreApplication::processEvents();
+        QCOMPARE(section->toolButtonStyle(),Qt::ToolButtonIconOnly);
+        QVERIFY(separated());
+        w->resize(1220,340);
+        QCOMPARE(section->toolButtonStyle(),Qt::ToolButtonTextBesideIcon);
+        QVERIFY(separated());
+    }
+
     void narrowWindowControls()
     {
         for (int i=0; i<7; ++i) run("new");

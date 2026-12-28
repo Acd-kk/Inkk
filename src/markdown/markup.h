@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QStringList>
 #include <Qt>
 
@@ -9,6 +10,7 @@ struct Heading {
     int level;
     int position;
     QString text;
+    QString id;
 };
 
 enum class Kind {
@@ -75,5 +77,7 @@ QList<CellRange> tableCellRanges(QStringView row);
 QStringList splitRow(QStringView row);
 QString calloutLabel(const QString &kind);
 QString slug(const QString &heading);
+QString headingId(const QString &text,QHash<QString,int> &used);
+int headingIndex(const QList<Heading> &headings,const QString &fragment);
 
 } // namespace inkk

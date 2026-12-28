@@ -94,7 +94,11 @@ public:
     int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
                   QStyleHintReturn *data) const override
     {
+        // Leave the combobox itself visible so it can also dismiss its list.
+        if (hint==SH_ComboBox_Popup) return 0;
         if (hint == SH_Menu_SupportsSections || hint == SH_Menu_Scrollable) return 1;
+        if (hint==SH_Slider_AbsoluteSetButtons && widget && widget->property("valueSlider").toBool())
+            return Qt::LeftButton | Qt::MiddleButton;
         return QProxyStyle::styleHint(hint,option,widget,data);
     }
 
@@ -106,12 +110,14 @@ public:
         // A high-DPI laptop can have fewer than 440 logical pixels of usable
         // height. Trim whitespace first and keep the user's font size intact.
         auto *screen = widget ? widget->screen() : nullptr;
-        const bool compact = screen && screen->availableGeometry().height() < 440;
+        const bool tray = widget && widget->objectName()=="trayMenu";
+        const bool compact = tray || (screen && screen->availableGeometry().height() < 440);
         if (item->menuItemType == Item::Separator && item->text.isEmpty()) return {1,compact ? 7 : 9};
         const QFontMetrics metrics(labelFont(item->font));
         const int height = compact ? qMax(25,metrics.height()+5) : qMax(28,metrics.height()+9);
         // Qt adds the widest shortcut to the whole column after measuring labels.
         const int label = metrics.size(Qt::TextHideMnemonic,menuLabel(*item)).width();
+        if (tray) return {qMax(84,label+2*inset+6),height};
         const int width = inset * 2 + (item->menuHasCheckableItems ? checkColumn : 0) + label + shortcutGap;
         return {qBound(132,width,412),height};
     }
@@ -119,20 +125,6 @@ public:
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *p,
                        const QWidget *widget) const override
     {
-        if (element==PE_IndicatorBranch && widget && widget->objectName()=="documents") {
-            if (option->state.testFlag(State_Children)) {
-                p->save();
-                p->setRenderHint(QPainter::Antialiasing);
-                p->translate(QRectF(option->rect).center());
-                if (option->state.testFlag(State_Open)) p->rotate(90);
-                auto ink = option->palette.color(QPalette::Text);
-                ink.setAlpha(170);
-                p->setPen(QPen(ink,1.35,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-                p->drawPolyline(QPolygonF{{-1.5,-3},{1.5,0},{-1.5,3}});
-                p->restore();
-            }
-            return;
-        }
         if ((element==PE_IndicatorCheckBox || element==PE_IndicatorItemViewItemCheck)
             && widget && widget->window()->property("menuPalette").isValid()) {
             const auto palette=popupPalette(widget,option->palette);
@@ -260,6 +252,9 @@ private:
 void installInterfaceStyle()
 {
     QApplication::setStyle(new MenuStyle);
+    // Qt's roll animation defers creation of the popup. A quick second
+    // click would otherwise start a second animation instead of closing it.
+    QApplication::setEffectEnabled(Qt::UI_AnimateCombo,false);
 }
 
 } // namespace inkk

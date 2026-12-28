@@ -289,12 +289,13 @@ QString Manuscript::content(const Block &b) const
 QList<Heading> Manuscript::headings() const
 {
     QList<Heading> result;
+    QHash<QString,int> ids;
     for (const auto &b : blocks) {
         if (b.kind != Kind::Heading)
             continue;
         const auto title = withoutMarkup(content(b));
         if (!title.isEmpty())
-            result.append({b.depth, offsets[b.first], title});
+            result.append({b.depth, offsets[b.first], title,headingId(title,ids)});
     }
     return result;
 }
@@ -389,6 +390,32 @@ QString slug(const QString &heading)
 {
     static const QRegularExpression punctuation(R"([^\p{L}\p{N} _-])");
     return heading.simplified().toLower().remove(punctuation).replace(' ', '-');
+}
+
+QString headingId(const QString &text,QHash<QString,int> &used)
+{
+    auto base=slug(text);
+    if (base.isEmpty()) base="section";
+    auto id=base;
+    int next=used.value(base,1);
+    while (used.contains(id)) id=base+"-"+QString::number(next++);
+    used.insert(base,next);
+    if (base!=id) used.insert(id,1);
+    return id;
+}
+
+int headingIndex(const QList<Heading> &headings,const QString &fragment)
+{
+    const auto name=fragment.trimmed();
+    if (name.isEmpty()) return -1;
+    for (int i=0;i<headings.size();++i)
+        if (!headings[i].text.compare(name,Qt::CaseInsensitive)) return i;
+    const auto id=slug(name);
+    if (!id.isEmpty()) {
+        for (int i=0;i<headings.size();++i)
+            if (headings[i].id==id) return i;
+    }
+    return -1;
 }
 
 QList<Span> inlineSpans(const QString &text)

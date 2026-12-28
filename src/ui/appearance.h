@@ -11,7 +11,7 @@ namespace inkk {
 
 enum class Glyph {
     Logo, Panel, Plus, Open, Document, Search, Settings, Sun, Moon,
-    Down, Up, Right, Left, Close, Minimize, Maximize, Restore, More, Save,
+    Down, Up, Right, Left, Close, Backspace, Minimize, Maximize, Restore, More, Save,
     Edit, Split, Eye, Undo, Redo, Heading, Bold, Italic, Strike, Code, Link, Image,
     List, Numbered, Task, Quote, Block, Focus, ExitFocus, Check, Replace, Outline,
     Graph, Spark, Folder, Command, Table, Underline, Marker, Copy, Formula, Diagram, Download, Refresh, Microphone,
@@ -20,6 +20,7 @@ enum class Glyph {
 
 void installInterfaceStyle();
 QIcon icon(Glyph glyph, const QColor &color, int size = 18);
+QIcon folderIcon(const Theme &colors, int size);
 QToolButton *toolButton(Glyph glyph, const QString &hint, int size = 18);
 void setGlyph(QToolButton *button, Glyph glyph);
 void addDivider(QBoxLayout *row);

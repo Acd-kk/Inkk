@@ -381,6 +381,9 @@ int main() {
 - `Ctrl + 1 / 2 / 3` 写作、分栏、阅读
 - `Ctrl + Shift + M` 切换源码
 - `Ctrl + \` 显示或隐藏侧栏
+- 输入 `[[` 选择笔记，按 `#` 选择章节
+- `Ctrl + G` 快速跳转到标题
+- `Ctrl + Shift + 1 / 2 / 3` 文件、大纲、文档链接
 - `Ctrl + Shift + G` 知识图谱
 - `F8 / F9 / F11` 段落聚焦、打字机、沉浸写作
 </source>
@@ -411,6 +414,9 @@ int main() {
 - `Ctrl + 1 / 2 / 3` 쓰기, 분할, 읽기
 - `Ctrl + Shift + M` 소스 전환
 - `Ctrl + \` 사이드바 전환
+- `[[` 입력으로 노트 선택, `#` 입력으로 제목 선택
+- `Ctrl + G` 제목으로 이동
+- `Ctrl + Shift + 1 / 2 / 3` 파일, 개요, 문서 링크
 - `Ctrl + Shift + G` 지식 그래프
 - `F8 / F9 / F11` 문단 집중, 타자기, 집중 모드
 </translation>
@@ -997,7 +1003,74 @@ int main() {
     </message>
 </context>
 <context>
+    <name>inkk::LinkPopup</name>
+    <message>
+        <source>链接建议</source>
+        <translation>링크 추천</translation>
+    </message>
+    <message>
+        <source>Enter 插入    # 选择章节</source>
+        <translation>Enter 삽입    # 제목 선택</translation>
+    </message>
+    <message>
+        <source>Enter 插入    Esc 取消</source>
+        <translation>Enter 삽입    Esc 취소</translation>
+    </message>
+</context>
+<context>
     <name>inkk::MainWindow</name>
+    <message>
+        <source>文档链接</source>
+        <translation>노트 링크</translation>
+    </message>
+    <message>
+        <source>链接</source>
+        <translation>링크</translation>
+    </message>
+    <message>
+        <source>出站链接  %1</source>
+        <translation>나가는 링크  %1</translation>
+    </message>
+    <message>
+        <source>反向链接  %1</source>
+        <translation>백링크  %1</translation>
+    </message>
+    <message>
+        <source>搜索本文标题</source>
+        <translation>문서 제목 검색</translation>
+    </message>
+    <message>
+        <source>暂无文档链接</source>
+        <translation>아직 노트 링크가 없습니다</translation>
+    </message>
+    <message>
+        <source>未找到目标，定位到原文</source>
+        <translation>대상 없음 · 원문 보기</translation>
+    </message>
+    <message>
+        <source>未链接提及</source>
+        <translation>링크되지 않은 언급</translation>
+    </message>
+    <message>
+        <source>未链接提及  %1</source>
+        <translation>링크되지 않은 언급  %1</translation>
+    </message>
+    <message>
+        <source>请打开 Markdown 文稿</source>
+        <translation>Markdown 문서를 여세요</translation>
+    </message>
+    <message>
+        <source>跳转到章节</source>
+        <translation>제목으로 이동</translation>
+    </message>
+    <message>
+        <source>输入 [[ 关联其他笔记</source>
+        <translation>[[ 입력으로 노트 연결</translation>
+    </message>
+    <message>
+        <source>部分文件仅索引了名称</source>
+        <translation>일부 파일은 이름만 색인됨</translation>
+    </message>
     <message>
         <source>新建文档</source>
         <translation>새 문서</translation>
@@ -2097,42 +2170,6 @@ int main() {
         <translation>편집기</translation>
     </message>
     <message>
-        <source>字体与排版</source>
-        <translation>글꼴 및 레이아웃</translation>
-    </message>
-    <message>
-        <source>使用默认字体</source>
-        <translation>기본 글꼴</translation>
-    </message>
-    <message>
-        <source>界面字体</source>
-        <translation>화면 글꼴</translation>
-    </message>
-    <message>
-        <source>正文字体</source>
-        <translation>본문 글꼴</translation>
-    </message>
-    <message>
-        <source>代码字体</source>
-        <translation>코드 글꼴</translation>
-    </message>
-    <message>
-        <source>界面字号</source>
-        <translation>화면 글자 크기</translation>
-    </message>
-    <message>
-        <source>正文字号</source>
-        <translation>본문 글자 크기</translation>
-    </message>
-    <message>
-        <source>行距</source>
-        <translation>줄 간격</translation>
-    </message>
-    <message>
-        <source>栏宽上限</source>
-        <translation>최대 너비</translation>
-    </message>
-    <message>
         <source>写作偏好</source>
         <translation>글쓰기 설정</translation>
     </message>
@@ -2167,22 +2204,6 @@ int main() {
     <message>
         <source>快捷键</source>
         <translation>단축키</translation>
-    </message>
-    <message>
-        <source>搜索操作或快捷键</source>
-        <translation>작업 또는 단축키 검색</translation>
-    </message>
-    <message>
-        <source>操作</source>
-        <translation>작업</translation>
-    </message>
-    <message>
-        <source>恢复默认快捷键</source>
-        <translation>기본 단축키 복원</translation>
-    </message>
-    <message>
-        <source>%1 同时分配给「%2」和「%3」。</source>
-        <translation>%1이 ‘%2’ 및 ‘%3’에 모두 지정되어 있습니다.</translation>
     </message>
     <message>
         <source>无法设置右键菜单</source>
@@ -2798,6 +2819,124 @@ int main() {
     <message>
         <source>请缩小范围</source>
         <translation>검색 범위를 줄이세요</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::FontPicker</name>
+    <message>
+        <source>使用默认字体</source>
+        <translation>기본 글꼴</translation>
+    </message>
+    <message>
+        <source>%1（未安装）</source>
+        <translation>%1(설치되지 않음)</translation>
+    </message>
+    <message>
+        <source>搜索字体</source>
+        <translation>글꼴 검색</translation>
+    </message>
+    <message>
+        <source>没有匹配的字体</source>
+        <translation>일치하는 글꼴이 없습니다</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::NumberField</name>
+    <message>
+        <source>减小%1</source>
+        <translation>%1 줄이기</translation>
+    </message>
+    <message>
+        <source>增大%1</source>
+        <translation>%1 늘리기</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::ShortcutSettings</name>
+    <message>
+        <source>快捷键</source>
+        <translation>단축키</translation>
+    </message>
+    <message>
+        <source>恢复默认快捷键</source>
+        <translation>기본 단축키 복원</translation>
+    </message>
+    <message>
+        <source>搜索操作或快捷键</source>
+        <translation>작업 또는 단축키 검색</translation>
+    </message>
+    <message>
+        <source>操作</source>
+        <translation>작업</translation>
+    </message>
+    <message>
+        <source>没有匹配的操作</source>
+        <translation>일치하는 작업이 없습니다</translation>
+    </message>
+    <message>
+        <source>按下快捷键</source>
+        <translation>단축키 입력</translation>
+    </message>
+    <message>
+        <source>清除快捷键</source>
+        <translation>단축키 지우기</translation>
+    </message>
+    <message>
+        <source>%1 同时分配给「%2」和「%3」。</source>
+        <translation>%1이 ‘%2’ 및 ‘%3’에 모두 지정되어 있습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::TypographySettings</name>
+    <message>
+        <source>字体与排版</source>
+        <translation>글꼴 및 레이아웃</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>기본값 복원</translation>
+    </message>
+    <message>
+        <source>仅恢复字体、字号、行距和栏宽</source>
+        <translation>글꼴, 글자 크기, 줄 간격 및 본문 너비만 초기화합니다</translation>
+    </message>
+    <message>
+        <source>界面字体</source>
+        <translation>화면 글꼴</translation>
+    </message>
+    <message>
+        <source>正文字体</source>
+        <translation>본문 글꼴</translation>
+    </message>
+    <message>
+        <source>代码字体</source>
+        <translation>코드 글꼴</translation>
+    </message>
+    <message>
+        <source>界面字号</source>
+        <translation>화면 글자 크기</translation>
+    </message>
+    <message>
+        <source>正文字号</source>
+        <translation>본문 글자 크기</translation>
+    </message>
+    <message>
+        <source>行距</source>
+        <translation>줄 간격</translation>
+    </message>
+    <message>
+        <source>栏宽上限</source>
+        <translation>최대 너비</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>미리 보기</translation>
+    </message>
+    <message>
+        <source>清晨 6:30，第一班渡船从北岸出发。
+河面上还有薄雾，岸边的灯一盏盏熄灭。</source>
+        <translation>아침 6:30, 첫 배가 북쪽 강변을 떠난다.
+옅은 안개 속에 강가의 불빛이 하나씩 꺼진다.</translation>
     </message>
 </context>
 </TS>

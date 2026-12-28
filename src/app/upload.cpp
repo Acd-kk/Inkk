@@ -3,9 +3,9 @@
 #include "editor/markdowneditor.h"
 #include "integrations/vault.h"
 #include "ui/dialog.h"
+#include "ui/formcontrols.h"
 
 #include <QCheckBox>
-#include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -29,8 +29,10 @@ bool MainWindow::configureHost()
     auto *form = new QFormLayout(box.body());
     form->setContentsMargins(0,0,0,0);
     form->setVerticalSpacing(11);
+    form->setHorizontalSpacing(20);
+    form->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    auto *vendor = new QComboBox;
+    auto *vendor = new ChoiceField;
     vendor->addItems({tr("S3 兼容存储"),"Cloudflare R2",tr("阿里云 OSS")});
     vendor->setCurrentIndex(int(saved.vendor));
     form->addRow(tr("图床"),vendor);

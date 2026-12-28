@@ -28,6 +28,26 @@ bool codeLike(const Block &b)
     return b.kind == Kind::Code || b.kind == Kind::Metadata || b.kind == Kind::Diagram || b.kind == Kind::Math;
 }
 
+// QTextLayout::drawCursor inverts a full font box, including the generous
+// ascender space of CJK fallback fonts. Keep a one-DIP stroke between glyphs.
+void drawCaret(QPainter *p, const QTextLayout *layout, int position, qreal em, qreal rowHeight, QColor color)
+{
+    const auto line = layout->lineForTextPosition(position);
+    if (!line.isValid()) return;
+    const auto device = p->deviceTransform();
+    const auto sx = device.m11(), sy = device.m22();
+    if (sx<=0 || sy<=0) return;
+    const auto origin = layout->position();
+    const auto x = origin.x()+line.cursorToX(position);
+    const auto center = origin.y()+line.y()+line.height()/2+qMax(0.,line.height()-em)*.15;
+    const int width = qMax(1,qRound(sx));
+    const int height = qMax(1,qRound(qMin(em,rowHeight)*sy));
+    const int left = qRound((x*sx+device.dx())-width/2.);
+    const int top = qRound((center*sy+device.dy())-height/2.);
+    p->setRenderHint(QPainter::Antialiasing,false);
+    p->fillRect(QRectF((left-device.dx())/sx,(top-device.dy())/sy,width/sx,height/sy),color);
+}
+
 } // namespace
 
 PaperLayout::PaperLayout(QTextDocument *doc, const QString &fileLanguage)
@@ -906,15 +926,10 @@ void PaperLayout::draw(QPainter *p, const PaintContext &context)
         if (caretIndex < -1 && !layout->preeditAreaText().isEmpty())
             caretIndex = at + layout->preeditAreaPosition() - (caretIndex + 2);
         if (caretIndex >= at && caretIndex < at + block.length() + layout->preeditAreaText().size()) {
-            p->setPen(t.accent);
-            if (visual && b.kind == Kind::Blank && block.length() == 1 &&
-                layout->preeditAreaText().isEmpty() && rows[i].height < style.size) {
-                // Keep a caret in a compact paragraph gap clear of both neighbours.
-                const auto &row = rows[i];
-                p->fillRect(QRectF(row.x,row.y-1,2,row.height+2), t.accent);
-            } else {
-                layout->drawCursor(p, {}, qMax(caretIndex - at, rows[i].skip), 2);
-            }
+            const auto &row = rows[i];
+            const bool heading = visual && b.first!=raw && b.kind==Kind::Heading && row.skip;
+            const int em = heading ? style.headingSize(b.depth) : style.size;
+            drawCaret(p,layout,qMax(caretIndex-at,row.skip),em,row.height,t.accent);
         }
         p->restore();
     }

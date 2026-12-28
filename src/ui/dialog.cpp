@@ -350,11 +350,13 @@ void Dialog::paintEvent(QPaintEvent *)
     const auto colors=property("menuPalette").value<QPalette>();
     const bool dark=property("dark").toBool();
     const QRectF panel=QRectF(rect()).adjusted(frame,frame,-frame,-frame);
-    constexpr int radius=10;
+    const int radius=kind==Popover ? 7 : 10;
+    const int spread=kind==Popover ? 8 : 12;
+    const int offset=kind==Popover ? 2 : 4;
     p.setPen(Qt::NoPen);
-    for (int i=12;i>0;--i) {
-        p.setBrush(QColor(0,0,0,qRound((13-i)*(dark ? 1.4 : .58))));
-        p.drawRoundedRect(panel.adjusted(-i,4-i,i,4+i),radius+i,radius+i);
+    for (int i=spread;i>0;--i) {
+        p.setBrush(QColor(0,0,0,qRound((spread+1-i)*(dark ? 1.4 : .58))));
+        p.drawRoundedRect(panel.adjusted(-i,offset-i,i,offset+i),radius+i,radius+i);
     }
     p.setPen(QPen(colors.color(QPalette::Midlight),0));
     p.setBrush(colors.window());

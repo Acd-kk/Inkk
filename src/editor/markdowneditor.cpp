@@ -495,6 +495,20 @@ bool MarkdownEditor::event(QEvent *event)
         event->accept();
         return true;
     }
+    // Ask for suggestions only after real typing has finished moving the
+    // cursor. Tab changes, undo and unfinished IME composition stay quiet.
+    if (event->type()==QEvent::KeyPress || event->type()==QEvent::InputMethod) {
+        const auto *key=event->type()==QEvent::KeyPress ? static_cast<QKeyEvent *>(event) : nullptr;
+        const bool input=key ? !key->modifiers().testAnyFlags(Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier)
+            && (!key->text().isEmpty() || key->key()==Qt::Key_Delete || key->key()==Qt::Key_Backspace)
+            : static_cast<QInputMethodEvent *>(event)->preeditString().isEmpty();
+        auto *doc=document();
+        const int revision=doc->revision();
+        const bool handled=QTextEdit::event(event);
+        if (input && doc==document() && doc->revision()!=revision && !isReadOnly() && language.isEmpty())
+            emit inputEdited();
+        return handled;
+    }
     return QTextEdit::event(event);
 }
 
@@ -587,12 +601,21 @@ QPointF MarkdownEditor::toDocument(const QPointF &point) const
     return point + QPointF(horizontalScrollBar()->value(), verticalScrollBar()->value());
 }
 
+QString MarkdownEditor::linkAtPosition(QPointF viewportPoint) const
+{
+    return linkAt(toDocument(viewportPoint));
+}
+
 QString MarkdownEditor::linkAt(QPointF pos) const
 {
     if (!language.isEmpty()) return {};
     const int at = paper->hitTest(pos, Qt::ExactHit);
     if (at < 0) return {};
     const auto block = document()->findBlock(at);
+    if (!block.isValid() || block.blockNumber()>=manuscript().lines.size()) return {};
+    const auto &section=manuscript().at(block.blockNumber());
+    if (section.kind==Kind::Code || section.kind==Kind::Metadata ||
+        section.kind==Kind::Diagram || section.kind==Kind::Math) return {};
     for (const auto &span : inlineSpans(block.text()))
         if (at >= block.position() + span.start && at < block.position() + span.end) {
             if (span.mark == Mark::Wiki)

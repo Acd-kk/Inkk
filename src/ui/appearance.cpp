@@ -36,6 +36,7 @@ const char *path(Glyph glyph)
     case Left: return "m15 5-7 7 7 7";
     case Right: return "m9 5 7 7-7 7";
     case Close: return "M5 5l14 14M19 5 5 19";
+    case Backspace: return "M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-7-7 7-7Zm2 4 6 6m0-6-6 6";
     case Minimize: return "M4 12h16";
     case Maximize: return "M5 5h14v14H5Z";
     case Restore: return "M4 8h12v12H4ZM8 7V4h12v12h-3";
@@ -109,8 +110,23 @@ QPixmap draw(Glyph glyph, const QColor &color, int size, int scale)
 QIcon icon(Glyph glyph, const QColor &color, int size)
 {
     QIcon result;
-    for (int scale : {1, 2})
+    for (int scale : {1, 2, 3})
         result.addPixmap(draw(glyph, color, size, scale));
+    return result;
+}
+
+QIcon folderIcon(const Theme &colors, int size)
+{
+    // Qt selects the icon's On state for expanded tree items, including
+    // keyboard navigation and branches restored after a workspace refresh.
+    QIcon result;
+    for (int scale : {1,2,3}) {
+        for (const auto mode : {QIcon::Normal,QIcon::Selected}) {
+            const auto ink=mode==QIcon::Selected ? colors.accent : colors.subtle;
+            result.addPixmap(draw(Glyph::Folder,ink,size,scale),mode,QIcon::Off);
+            result.addPixmap(draw(Glyph::Open,ink,size,scale),mode,QIcon::On);
+        }
+    }
     return result;
 }
 
@@ -184,13 +200,19 @@ void applyTheme(QWidget *window, const Theme &t)
         QToolButton#tabClose { border-radius:4px; }
         QToolButton#tabClose:hover { background:@scroll; }
         QToolButton[caption="true"] { border-radius:0; }
+        QToolButton#sectionJump { color:@sub; font-size:@statusSize; padding:0 5px; }
+        QToolButton#sectionJump:hover { color:@text; }
         QWidget#statusbar { border-top:1px solid @border; }
         QFrame#divider, QSplitter::handle { background:@border; border:0; }
+        QFrame#notePopup { background:@bg; border:1px solid @buttonLine; border-radius:8px; }
+        QLabel#peekTitle { color:@title; font-weight:600; }
+        QLabel#peekText { color:@label; }
         QToolButton { background:transparent; border:1px solid transparent; border-radius:5px; color:@label; padding:0; }
         QToolButton:hover, QToolButton:pressed { background:@hover; }
         QToolButton:checked { background:@tint; color:@accent; }
         QToolButton:focus { border:1px solid @accent; }
-        QToolButton#close:hover { background:#ef7067; }
+        QToolButton#close:hover { background:#c42b1c; }
+        QToolButton#close:pressed { background:#a4251a; }
         QToolButton::menu-indicator { image:none; }
         QDialog, QWidget#popup, QWidget#drawer { background:@bg; }
         QDialog[inkkDialog="true"] { background:transparent; }
@@ -214,22 +236,38 @@ void applyTheme(QWidget *window, const Theme &t)
         QProgressBar { background:transparent; border:none; }
         QProgressBar::chunk { background:@accent; }
         QTreeWidget, QListWidget { background:transparent; border:0; outline:0; }
-        QTreeWidget::item { border-radius:5px; padding:2px 5px; color:@label; height:27px; }
-        QTreeWidget::item:hover { background:@hover; }
-        QTreeWidget::item:selected { background:@tint; color:@text; }
-        QTreeView::branch:selected { background:@side; }
+        QTreeWidget#documents { selection-background-color:transparent; }
+        QTreeWidget#documents::item { padding:2px 5px 2px 2px; color:@label; height:27px; background:transparent; }
+        QTreeWidget#documents::item:selected { color:@text; }
         QTableWidget, QTableView { border:1px solid @border; gridline-color:@border; background:@bg; alternate-background-color:@side; outline:none; }
         QHeaderView::section { border:none; background:@side; color:@sub; padding:6px; }
         QComboBox, QPushButton { background:@bg; color:@text; padding:6px 12px; border:1px solid @border; border-radius:6px; }
         QPushButton:hover, QComboBox:hover { background:@hover; }
         QComboBox::drop-down { border:none; width:25px; }
         QComboBox::down-arrow { image:url(:/ui/down.svg); width:14px; height:14px; }
+        QComboBox::down-arrow:on { image:url(:/ui/up.svg); }
+        QComboBox:on { border-color:@accent; }
+        QLineEdit#fontSearch { padding:0 2px; border:none; background:transparent; placeholder-text-color:@sub; }
+        QFrame#fontMenuLine { background:@border; border:0; }
         QComboBox:editable { padding:1px 6px; }
         QComboBox QLineEdit { border:0; }
         QComboBox QAbstractItemView { background:@bg; color:@text; selection-background-color:@tint; selection-color:@accent; }
+        QListView#choiceOptions { border:1px solid @border; padding:4px; outline:none; }
+        QListView#choiceOptions::item { padding:6px 9px; border-radius:4px; }
+        QListView#choiceOptions::item:hover { background:@hover; }
+        QListView#choiceOptions::item:selected { background:@tint; color:@accent; }
         QListWidget#settingsPages { background:@side; border-radius:10px; padding:6px; }
         QListWidget#settingsPages::item { padding:0px 6px; }
         QListWidget#settingsPages::item:selected { background:@tint; color:@accent; font-weight:600; }
+        QLabel#settingsTitle { color:@title; font-weight:600; font-size:@sectionSize; }
+        QLabel#codeSample { color:@sub; }
+        QPushButton#resetTypography, QPushButton#resetShortcuts { background:transparent; color:@sub; padding:4px 7px; border-color:transparent; }
+        QPushButton#resetTypography:disabled { color:@muted; }
+        QPushButton#resetTypography:hover:enabled, QPushButton#resetShortcuts:hover { background:@hover; color:@text; }
+        QPushButton#resetTypography:focus, QPushButton#resetShortcuts:focus { border-color:@accent; }
+        QTableWidget#shortcutTable { border:none; }
+        QTableWidget#shortcutTable::item { padding:0 5px; border-bottom:1px solid @border; }
+        QTableWidget#shortcutTable::item:hover { color:@accent; }
         QCheckBox { spacing:8px; }
         QPushButton:default, QPushButton#primary, QPushButton:checked { background:@accent; color:@bg; border:1px solid @accent; }
         QPushButton#dialogPrimary, QPushButton#dialogDanger, QPushButton#dialogCancel, QPushButton#dialogExtra {
@@ -259,6 +297,17 @@ void applyTheme(QWidget *window, const Theme &t)
         QListWidget::item:hover { background:@hover; }
         QListWidget::item:selected { background:@tint; color:@accent; }
         QLineEdit, QSpinBox { background:@bg; color:@text; border:1px solid @border; border-radius:6px; padding:5px 8px; selection-background-color:@selection; selection-color:@text; }
+        QSpinBox[stepper="true"] { padding:0 31px; }
+        QSpinBox[stepper="true"] QLineEdit { padding:0; border:none; background:transparent; }
+        QSpinBox[stepper="true"]:hover, QComboBox:hover { border-color:@buttonLine; }
+        QSpinBox QToolButton:disabled { background:transparent; }
+        QSlider[valueSlider="true"]::groove:horizontal { height:4px; border-radius:2px; background:@scroll; }
+        QSlider[valueSlider="true"]::sub-page:horizontal { background:@accent; border-radius:2px; }
+        QSlider[valueSlider="true"]::handle:horizontal {
+            width:12px; margin:-5px 0; border:1px solid @accent; background:@accent; border-radius:7px;
+        }
+        QSlider[valueSlider="true"]::handle:horizontal:hover { background:@press; border-color:@press; }
+        QSlider[valueSlider="true"]::handle:horizontal:focus { background:@bg; border:3px solid @accent; width:8px; }
         QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPushButton:focus { border-color:@accent; }
         QScrollBar:vertical { width:9px; background:transparent; margin:1px; }
         QScrollBar::handle:vertical { min-height:30px; background:@scroll; border-radius:3px; }
@@ -283,6 +332,7 @@ void applyTheme(QWidget *window, const Theme &t)
        .replace("@dangerFill",t.dark?"#ba4740":"#b73e36")
        .replace("@danger",danger.name())
        .replace("@captionSize",QString::number(qMax(12,size-1))+"px")
+       .replace("@sectionSize",QString::number(qMax(15,size+2))+"px")
        .replace("@statusSize",QString::number(qMax(12,size-1))+"px")
        .replace("@tabLine",t.mix(t.sidebar,t.ink,.082).name())
        .replace("@tab",t.dark ? t.mix(t.sidebar,t.ink,.105).name() : t.paper.name())
@@ -307,6 +357,7 @@ void applyTheme(QWidget *window, const Theme &t)
     window->setPalette(palette);
     // A popup has its own native window, independent of the widget palette.
     QPalette menuPalette = palette;
+    menuPalette.setColor(QPalette::Highlight, t.tint);
     menuPalette.setColor(QPalette::Button, t.mix(t.paper,t.ink,t.dark ? .11 : .057));
     menuPalette.setColor(QPalette::Mid, t.mix(t.ink,t.paper,t.dark ? .26 : .30));
     menuPalette.setColor(QPalette::Midlight, t.mix(t.paper,t.ink,t.dark ? .16 : .13));

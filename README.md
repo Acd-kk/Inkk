@@ -14,19 +14,21 @@
 3. 打开文件夹后，用 `Ctrl+P` 找文件，`Ctrl+Shift+F` 搜索正文，`Ctrl+Shift+G` 查看笔记、链接和标签之间的关系。
 4. 按 `Ctrl+Shift+E` 导出 PDF、Word、独立 HTML 或 PNG 长图。
 
-[使用指南](docs/guide.md) · [与 MarkVerse 的功能对照](docs/markverse.md) · [主题示例](docs/theme.toml) · [依赖与许可说明](docs/third-party.md)
+[使用指南](docs/guide.md) · [MarkVerse 和 Obsidian 功能对照](docs/markverse.md) · [主题示例](docs/theme.toml) · [依赖与许可说明](docs/third-party.md)
 
 ## 工作区
 
 在 Windows 上，拖动窗口的任一边、任一角或右下角的斜线手柄就能调整大小。双击标签栏空白处可以最大化或还原窗口，按住空白处可以移动窗口。
 
-顶部的文档标签可以拖动排序，中键关闭。打开很多文稿时，滚轮能横移标签，右侧的下拉按钮可以列出全部文稿。左侧切换「文件」和「大纲」，拖动分隔线可调宽度。右下角从左到右是写作、源码、分栏、阅读和沉浸写作。
+顶部的文档标签可以拖动排序，中键关闭。打开很多文稿时，滚轮能横移标签，右侧的下拉按钮可以列出全部文稿。左侧可切换「文件」「大纲」「链接」，拖动分隔线可调宽度。右下角从左到右是写作、源码、分栏、阅读和沉浸写作。
 
 ![文件树、标签和编辑区](docs/workspace.png)
 
+单击文件夹所在行就能展开或收起，连续点也会逐次切换。向右的箭头和合拢的文件夹表示收起，向下的箭头和翻开的文件夹表示展开。选中文件夹后也可以用左右方向键操作。
+
 文件树列出工作区中的普通文件。可直接阅读和编辑 Go、TypeScript、Vue、JSON、YAML、CSV、TXT 以及 `Makefile`、`LICENSE` 等无扩展名文件。普通文本保留原始符号和缩进，常见代码有语法高亮。点工作区名称旁的箭头，可开启「显示隐藏文件」。展开 `node_modules` 等大型目录时才加载其中的文件。
 
-[项目文件树与代码高亮](docs/text-files.png) · [纯文本编辑](docs/plain-text.png)
+[文件夹开合](docs/folders.png) · [项目文件树与代码高亮](docs/text-files.png) · [纯文本编辑](docs/plain-text.png)
 
 单击 DOCX、XLSX、PPTX、OpenDocument、常见图片、ZIP 或 PDF 可在标签页里只读预览。Office 文档按窗口宽度重新排版，ZIP 显示文件清单。Windows 上可逐页查看 PDF。其他二进制文件显示文件信息，可直接打开所在文件夹。
 
@@ -42,6 +44,18 @@
 
 [窄窗口大纲](docs/overlay.png) · [选区工具栏](docs/selection.png) · [分栏对照](docs/split.png) · [深色模式](docs/dark.png) · [文件操作](docs/file-menu.png) · [更多操作](docs/menu.png) · [深色菜单](docs/menu-dark.png) · [正文排版](docs/typing.png) · [段落手柄](docs/grip.png)
 
+## 在笔记之间跳转
+
+按 `Ctrl+G` 或点底栏的章节名，直接搜索本文标题。文件树可以一直开着，按 `Esc` 回到原来的位置。
+
+在 Markdown 正文中输入 `[[`，选择工作区里的笔记。按 `#` 继续选章节，按 `Enter` 或 `Tab` 插入。例如 `[[进程#状态转换|进程状态]]` 会在正文里显示为「进程状态」。输入 `[[#` 可以链接到本文标题。
+
+按住 `Ctrl` 悬停在笔记链接上，先看目标章节的前几行。按 `Ctrl+Shift+3` 查看反向链接和出站链接。展开「未链接提及」可在其他笔记里查找当前文稿的名称，点选结果可回到原句。
+
+![在正文旁查看引用和提及](docs/note-mentions.png)
+
+[快速目录](docs/quick-outline.png) · [双链补全](docs/link-suggestions.png) · [窄窗补全](docs/suggestions-narrow.png) · [悬停预览](docs/note-preview.png) · [深色阅读](docs/note-links-dark.png)
+
 ## 表格里的公式
 
 把行内公式写在一对 `$` 之间，例如 `$P\rightarrow F$` 和 `$F=A\dfrac{(1+i)^n-1}{i}$`。写作视图按内容分配列宽，分式会撑开行高。单击单元格即可编辑原始写法，按 `Esc` 取消。
@@ -56,13 +70,24 @@
 
 [保存确认](docs/save.png) · [批量保存](docs/save-multiple.png) · [深色确认框](docs/save-dark.png) · [重命名](docs/rename.png) · [移到回收站](docs/trash.png)
 
+## 调整字体和排版
+
+按 `Ctrl+,` 打开设置，选择「编辑器」。点字体名称可搜索本机字体并查看字样。再次点原来的字体框或按 `Esc` 即可收起列表，保留原字体。界面和正文的字号就在字体右侧，可以直接输入，也可以点加减号微调。拖动滑块调整行距和栏宽，两行样文会随正文字体、字号和行距变化。
+
+![编辑器设置中的字体、行距预览和写作选项](docs/editor-settings.png)
+
+按 `Ctrl+/` 打开「快捷键」。点操作名或右侧按键就能原位录入。再点一次、点提示中的 × 或按 `Esc` 可取消录入。退格键和右侧的退格图标用于清除绑定。点「保存」后更改生效。
+
+[深色排版设置](docs/editor-settings-dark.png) · [展开字体列表](docs/font-picker.png) · [字体搜索](docs/font-menu.png) · [代码字样](docs/code-font-menu.png) · [快捷键设置](docs/keyboard-settings.png) · [快捷键录入](docs/shortcut-active.png) · [托盘菜单](docs/tray-menu.png) · [PNG 长图宽度](docs/export-png.png) · [深色导出窗口](docs/export-png-dark.png)
+
 ## 常用操作
 
 | 目标 | 默认按键 |
 | --- | --- |
 | 写作、分栏、阅读 | `Ctrl+1`、`Ctrl+2`、`Ctrl+3` |
 | 切换源码、切换左侧栏 | `Ctrl+Shift+M`、`Ctrl+\` |
-| 文件和大纲 | `Ctrl+Shift+1`、`Ctrl+Shift+2` |
+| 文件、大纲、链接 | `Ctrl+Shift+1`、`Ctrl+Shift+2`、`Ctrl+Shift+3` |
+| 搜索本文标题 | `Ctrl+G` |
 | 按访问顺序后退或前进 | `Alt+←`、`Alt+→` |
 | 退出当前列表、代码块或表格 | `Ctrl+Enter` |
 | 文件夹、全文搜索、命令面板 | `Ctrl+Shift+O`、`Ctrl+Shift+F`、`Ctrl+Shift+P` |
@@ -124,12 +149,18 @@ ctest --test-dir build --output-on-failure
 | [render](src/render) | 共用版心和行距、文稿排版、语法高亮、公式与图表 |
 | [preview](src/preview) | 阅读视图、图片、Office、PDF 和压缩包预览 |
 | [documents](src/documents) | 文本编解码、换行、会话恢复、差异比较和归档读写 |
-| [workspace](src/workspace) | 工作区索引、文件检索和知识图谱 |
+| [workspace](src/workspace) | 工作区索引、文件检索、笔记链接解析、反向链接与知识图谱 |
 | [export](src/export) | PDF、PNG、HTML、Word 和 Office 数学公式导出 |
 | [assistant](src/assistant) | 写作助手、模型通信、改稿审阅与撤销 |
 | [integrations](src/integrations) | 桌面与资源管理器集成、图床和系统凭据存储 |
 | [tests](tests) | 功能测试、界面样张和输入性能测量 |
 
 Windows 下可用 `ctest --test-dir build -R window_resize --output-on-failure` 单独检查窗口。测试在独立桌面上验证四边和四角的系统缩放、标题栏双击及滚动条交互。如果系统限制了创建桌面，测试改用不可见窗口，跳过需要显示窗口的用例。`inkk_gallery --windows` 可以生成最小窗口、窄窗查找与替换、侧栏和深色模式的样张。
+
+`ctest --test-dir build -R "^settings$" --output-on-failure` 可单独检查设置页的输入、滚动、字体搜索与收起、快捷键录入与取消、托盘菜单的位置和操作。设置环境变量 `INKK_DUMP_SAMPLES=1` 后，在构建目录中直接运行 `settings_test`，可以在 `gallery` 下查看设置、托盘菜单与导出窗口的样张。
+
+检查标题栏时，设置环境变量 `INKK_DUMP_SAMPLES=1` 并运行 `window_test.exe captionButtons`，可在当前目录的 `gallery` 下生成[浅色](docs/window-controls.png)和[深色](docs/window-controls-dark.png)窗口按钮截图。截图包含 Windows 顶边，可用于检查悬停背景与窗口边线的衔接。
+
+同一环境变量下，运行 `layout_test.exe textCaret caretFollowsLayout` 可复查[浅色](docs/caret.png)和[深色](docs/caret-dark.png)中文光标。光标跟随文字大小并对齐到屏幕像素。运行 `notelinks_test.exe` 可验证笔记跳转、输入法事件、窄窗口补全和阅读视图预览，并生成对应界面样张。
 
 可选的 `inkk_gallery` 和 `inkk_bench` 目标用于生成原生窗口样张与复测长文输入。`inkk_gallery --reading` 可生成嵌套列表在写作、阅读、分栏、沉浸和窄窗口下的对照图及导出文件。加上 `--large` 可切换到 18 像素字号。`inkk_gallery --details` 可查看菜单、正文和手柄，`inkk_gallery --dialogs` 可查看各类确认框和表单。`--screen-menus` 和 `--screen-dialogs` 会短暂显示测试窗口，截取程序自身的菜单或对话框区域，检查浅色和深色窗口的四角。两个测试工具均不进入发行包。

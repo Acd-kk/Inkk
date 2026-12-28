@@ -160,16 +160,7 @@ void MainWindow::fitDrawer()
 void MainWindow::refreshGraph()
 {
     if (!active || !drawer || drawer->isHidden() || drawer->currentWidget()!=graph) return;
-    auto library = workspace.library();
-    for (const auto &note : std::as_const(notes)) {
-        if (!note->dirty() || note->path.isEmpty()) continue;
-        for (auto &file : library.files) {
-            if (file.path.compare(note->path,Qt::CaseInsensitive)) continue;
-            file = indexText(file.path,file.relative,note->text());
-            break;
-        }
-    }
-    graph->display(library,active->path,style.colors);
+    graph->display(graphLibrary(),active->path,style.colors);
 }
 
 void MainWindow::expandGraph()

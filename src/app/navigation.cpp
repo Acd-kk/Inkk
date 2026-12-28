@@ -5,6 +5,9 @@
 #include "editor/markdowneditor.h"
 #include "preview/markdownpreview.h"
 #include "ui/dialog.h"
+#include "ui/resultdelegate.h"
+#include "ui/workspacetree.h"
+#include "workspace/notelinks.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -17,15 +20,12 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
-#include <QPainter>
 #include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStackedWidget>
-#include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QScopedValueRollback>
-#include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -33,79 +33,16 @@ namespace inkk {
 namespace {
 constexpr int Type = Qt::UserRole;
 constexpr int Value = Type + 1;
-constexpr int Detail = Value + 1;
-constexpr int Deferred = Detail + 2;
-constexpr int CommandRow = Detail + 1;
+constexpr int FolderStatus = Qt::UserRole+4;
+enum ListingStatus { Loaded, Deferred, Loading };
 
-// Keep shortcut labels on one right edge, independent of a command's name.
-// File results use the same leading column with a second line for context.
-class ResultDelegate final : public QStyledItemDelegate
+// Making a hidden child current causes QTreeView to scroll to it and
+// expand its parents. A refresh must respect the user's collapsed folders.
+QTreeWidgetItem *visibleAncestor(QTreeWidgetItem *item)
 {
-public:
-    ResultDelegate(const Theme &theme,QObject *parent) : QStyledItemDelegate(parent),colors(theme) {}
-
-    void paint(QPainter *p,const QStyleOptionViewItem &opt,const QModelIndex &index) const override
-    {
-        p->save();
-        p->setRenderHint(QPainter::Antialiasing);
-        const bool active=opt.state.testFlag(QStyle::State_Selected);
-        const auto rect=opt.rect.adjusted(0,1,0,-1);
-        if (active || opt.state.testFlag(QStyle::State_MouseOver)) {
-            p->setPen(Qt::NoPen);
-            p->setBrush(active ? colors.tint : colors.hover);
-            p->drawRoundedRect(rect,6,6);
-        }
-        const bool command=index.data(CommandRow).toBool();
-        const auto image=qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-        if (!command) image.paint(p,rect.left()+10,rect.center().y()-8,17,17);
-        auto title=rect.adjusted(command ? 12 : 37,0,-12,0);
-        auto sub=title;
-        auto small=opt.font;
-        small.setPixelSize(qMax(11,small.pixelSize()-2));
-        const auto meta=index.data(Detail).toString();
-        const QFontMetrics fm(small);
-        if (command && !meta.isEmpty()) {
-            sub.setLeft(sub.right()-qMin(sub.width()/2,fm.horizontalAdvance(meta)+2));
-            title.setRight(sub.left()-14);
-        } else if (!command && !meta.isEmpty()) {
-            const int top=rect.center().y()-(opt.fontMetrics.height()+fm.height()+2)/2;
-            title.setTop(top);
-            title.setHeight(opt.fontMetrics.height());
-            sub.setTop(title.bottom()+3);
-            sub.setHeight(fm.height());
-        }
-        if (command && !image.isNull()) {
-            image.paint(p,title.right()-16,rect.center().y()-8,17,17);
-            title.adjust(0,0,-23,0);
-        }
-        p->setFont(opt.font);
-        p->setPen(active ? colors.accent : colors.ink);
-        p->drawText(title,Qt::AlignVCenter | Qt::AlignLeft,
-                    opt.fontMetrics.elidedText(index.data().toString(),Qt::ElideRight,title.width()));
-        p->setFont(small);
-        p->setPen(colors.subtle);
-        p->drawText(sub,Qt::AlignVCenter | (command ? Qt::AlignRight : Qt::AlignLeft),
-                    fm.elidedText(meta,Qt::ElideMiddle,sub.width()));
-        p->restore();
-    }
-
-private:
-    Theme colors;
-};
-
-int fuzzyMatch(const QString &title, const QString &pattern)
-{
-    if (pattern.isEmpty()) return 0;
-    const auto exact = title.indexOf(pattern,0,Qt::CaseInsensitive);
-    if (exact >= 0) return qMin(90,int(exact));
-    int at = 0, score = 110;
-    for (const auto ch : pattern) {
-        const int found = title.indexOf(ch,at,Qt::CaseInsensitive);
-        if (found < 0) return -1;
-        score += found - at;
-        at = found + 1;
-    }
-    return score;
+    for (auto *parent=item->parent();parent;parent=parent->parent())
+        if (!parent->isExpanded()) item=parent;
+    return item;
 }
 } // namespace
 
@@ -154,10 +91,10 @@ QIcon MainWindow::fileIcon(const QString &path,bool folder)
     if (symbol==Glyph::Pdf) color=t.dark ? QColor("#e19b93") : QColor("#b35449");
     if (symbol==Glyph::Table) color=t.dark ? QColor("#83bf9d") : QColor("#3f805f");
     if (symbol==Glyph::Slide) color=t.dark ? QColor("#e8b483") : QColor("#b46e36");
-    return *fileIcons.insert(int(symbol),icon(symbol,color,16));
+    return *fileIcons.insert(int(symbol),folder ? folderIcon(t,16) : icon(symbol,color,16));
 }
 
-QTreeWidgetItem *MainWindow::addWorkspaceItem(QTreeWidgetItem *parent,const QString &path,bool folder,bool deferred)
+QTreeWidgetItem *MainWindow::makeWorkspaceItem(const QString &path,bool folder,bool deferred)
 {
     auto *item = new QTreeWidgetItem;
     item->setText(0,QFileInfo(path).fileName());
@@ -165,40 +102,23 @@ QTreeWidgetItem *MainWindow::addWorkspaceItem(QTreeWidgetItem *parent,const QStr
     item->setData(0,Value,path);
     item->setIcon(0,fileIcon(path,folder));
     item->setToolTip(0,QDir::toNativeSeparators(path));
-    if (deferred) {
-        item->setData(0,Deferred,true);
-        item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
-    }
-    if (parent) parent->addChild(item);
-    else documents->addTopLevelItem(item);
+    if (folder) item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    if (deferred) item->setData(0,FolderStatus,Deferred);
     treePaths.insert(QDir::cleanPath(path),item);
     return item;
 }
 
 void MainWindow::expandFolder(QTreeWidgetItem *item)
 {
-    if (!item || !item->data(0,Deferred).toBool()) return;
+    if (!item || item->data(0,FolderStatus).toInt()!=Deferred) return;
     const QString path=item->data(0,Value).toString();
     const auto revision=treeRevision;
     const bool hidden=settings.value("hidden").toBool();
-    item->setData(0,Deferred,false);
+    item->setData(0,FolderStatus,Loading);
     auto *watch=new QFutureWatcher<QFileInfoList>(this);
     connect(watch,&QFutureWatcher<QFileInfoList>::finished,this,[this,watch,path,revision]{
         watch->deleteLater();
-        if (treeRevision!=revision) return;
-        auto *folder=treePaths.value(path);
-        if (!folder) return;
-        const auto entries=watch->result();
-        for (const auto &fi:entries) {
-            auto *child=addWorkspaceItem(folder,fi.absoluteFilePath(),fi.isDir(),fi.isDir());
-            if (fi.isDir() && expandedPaths.contains(fi.absoluteFilePath())) child->setExpanded(true);
-        }
-        folder->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicatorWhenChildless);
-        if (active && !active->path.isEmpty() && treePaths.contains(active->path)
-            && !documents->hasFocus() && active->path.startsWith(path+"/")) {
-            selectDocument(false);
-            if (folder->isExpanded()) documents->scrollToItem(treePaths.value(active->path));
-        }
+        appendFolderEntries(path,revision,watch->result(),0);
     });
     watch->setFuture(QtConcurrent::run([path,hidden]{
         const QFileInfo dir(path);
@@ -213,14 +133,50 @@ void MainWindow::expandFolder(QTreeWidgetItem *item)
     }));
 }
 
+void MainWindow::appendFolderEntries(const QString &path,int revision,const QFileInfoList &entries,qsizetype first)
+{
+    // Each queued batch resolves the parent again: refreshing or switching
+    // workspaces invalidates both the old tree items and the pending load.
+    if (treeRevision!=revision) return;
+    auto *folder=treePaths.value(path);
+    if (!folder) return;
+    const auto end=qMin(first+512,entries.size());
+    if (!first && end<entries.size()) treePaths.reserve(treePaths.size()+entries.size());
+    QList<QTreeWidgetItem *> children, reopen;
+    children.reserve(end-first);
+    for (auto i=first;i<end;++i) {
+        const auto &fi=entries.at(i);
+        const auto name=fi.absoluteFilePath();
+        auto *child=makeWorkspaceItem(name,fi.isDir(),fi.isDir());
+        children.append(child);
+        if (fi.isDir() && expandedPaths.contains(name)) reopen.append(child);
+    }
+    folder->addChildren(children);
+    for (auto *child:std::as_const(reopen)) child->setExpanded(true);
+    if (end<entries.size()) {
+        QTimer::singleShot(0,this,[this,path,revision,entries,end]{
+            appendFolderEntries(path,revision,entries,end);
+        });
+        return;
+    }
+    folder->setData(0,FolderStatus,Loaded);
+    if (!active || documents->hasFocus() || !active->path.startsWith(path+"/")) return;
+    if (auto *target=treePaths.value(active->path);target && visibleAncestor(target)==target) {
+        selectDocument(false);
+        documents->scrollToItem(target);
+    }
+}
+
 void MainWindow::populateDocuments()
 {
     if (!documents) return;
-    const int scroll = documents->verticalScrollBar()->value();
     const auto &library = workspace.library();
+    const bool sameRoot = documents->property("root").toString() == library.root;
+    if (sameRoot && documents->deferRefresh()) return;
+    const int scroll = documents->verticalScrollBar()->value();
     const bool workspaceOpen = !library.root.isEmpty();
     ++treeRevision;
-    const bool sameRoot = documents->property("root").toString() == library.root;
+    const bool firstListing = !sameRoot || treePaths.isEmpty();
     if (!sameRoot) expandedPaths.clear();
     const bool followKeyboard = sameRoot && documents->hasFocus() && documents->currentItem();
     const auto keyboardPath = followKeyboard ? documents->currentItem()->data(0,Value).toString() : QString();
@@ -230,19 +186,23 @@ void MainWindow::populateDocuments()
     treePaths.clear();
     documents->clear();
     documents->setRootIsDecorated(!library.folders.isEmpty());
-    fileIcons.clear();
     if (workspaceOpen) {
         const QDir dir(library.root);
         QHash<QString,QTreeWidgetItem *> folders;
-        auto parentOf = [&](const QString &rel) {
-            return folders.value(rel.left(qMax(0,rel.lastIndexOf('/'))));
+        QList<QTreeWidgetItem *> roots;
+        auto append = [&](const QString &rel,bool folder) {
+            auto *item=makeWorkspaceItem(dir.filePath(rel),folder,folder && library.deferredFolders.contains(rel));
+            const auto slash=rel.lastIndexOf('/');
+            auto *parent=slash<0 ? nullptr : folders.value(rel.left(slash));
+            if (parent) parent->addChild(item);
+            else roots.append(item);
+            if (folder) folders.insert(rel,item);
         };
-        for (const auto &rel : library.folders) {
-            const auto path = dir.filePath(rel);
-            auto *folder = addWorkspaceItem(parentOf(rel),path,true,library.deferredFolders.contains(rel));
-            folders.insert(rel,folder);
-        }
-        for (const auto &rel : library.paths) addWorkspaceItem(parentOf(rel),dir.filePath(rel),false);
+        // Build detached branches, then attach the complete listing in one model update.
+        treePaths.reserve(library.folders.size()+library.paths.size());
+        for (const auto &rel : library.folders) append(rel,true);
+        for (const auto &rel : library.paths) append(rel,false);
+        documents->addTopLevelItems(roots);
         for (auto it = folders.cbegin(); it != folders.cend(); ++it) {
             if (!expandedPaths.contains(dir.filePath(it.key()))) continue;
             it.value()->setExpanded(true);
@@ -253,7 +213,8 @@ void MainWindow::populateDocuments()
         // lists actual files, never a second copy of the open tabs or guides.
         const auto recent = settings.value("recent").toStringList();
         for (const auto &name : recent)
-            if (!treePaths.contains(name) && QFileInfo(name).isFile()) addWorkspaceItem(nullptr,name,false);
+            if (!treePaths.contains(name) && QFileInfo(name).isFile())
+                documents->addTopLevelItem(makeWorkspaceItem(name,false));
     }
     const bool empty = !workspaceOpen && treePaths.isEmpty();
     openFiles->setVisible(empty);
@@ -261,8 +222,8 @@ void MainWindow::populateDocuments()
     documents->setVisible(!empty);
     documents->setToolTip(library.limited ? tr("已达到索引上限，部分文件只按名称搜索。") : QString());
     if (sameRoot) documents->verticalScrollBar()->setValue(scroll);
-    if (auto *item = treePaths.value(keyboardPath)) documents->setCurrentItem(item);
-    else selectDocument(!sameRoot || expandedPaths.isEmpty());
+    if (auto *item = treePaths.value(keyboardPath)) documents->setCurrentItem(visibleAncestor(item));
+    else selectDocument(firstListing);
     documents->setUpdatesEnabled(true);
     action["closeFolder"]->setEnabled(workspaceOpen);
     action["newFolder"]->setEnabled(workspaceOpen || (active && !active->directory().isEmpty()));
@@ -298,7 +259,7 @@ void MainWindow::selectDocument(bool reveal)
             for (const auto &part:relative.split('/')) {
                 parent=QDir(parent).filePath(part);
                 auto *folder=treePaths.value(parent);
-                if (folder && folder->childIndicatorPolicy()==QTreeWidgetItem::ShowIndicator) deferred=true;
+                if (folder && folder->data(0,FolderStatus).toInt()!=Loaded) deferred=true;
                 if (!folder && !deferred) break;
                 expandedPaths.insert(parent);
                 if (folder) {
@@ -314,7 +275,7 @@ void MainWindow::selectDocument(bool reveal)
             expandedPaths.insert(parent->data(0,Value).toString());
             parent->setExpanded(true);
         }
-    documents->setCurrentItem(item);
+    documents->setCurrentItem(reveal ? item : visibleAncestor(item));
     if (reveal) documents->scrollToItem(item);
 }
 
@@ -432,9 +393,9 @@ void MainWindow::openLink(const QString &target)
         return;
     }
     const auto name = QUrl::fromPercentEncoding(target.section('#',0,0).toUtf8());
-    const auto fragment = url.fragment();
+    const auto fragment = url.fragment(QUrl::FullyDecoded);
     if (!name.isEmpty()) {
-        const auto &library = workspace.library();
+        const auto library = navigationLibrary();
         const int index = library.resolve(active->path,target);
         const auto root = active->directory();
         QString file;
@@ -450,15 +411,9 @@ void MainWindow::openLink(const QString &target)
         if (!openPath(file,view == Preview)) return;
     }
     if (fragment.isEmpty()) return;
-    const auto headings = editor->headings();
-    for (int i = 0; i < headings.size(); ++i) {
-        if (slug(headings[i].text) == slug(fragment)) {
-            if (view != Preview) editor->jumpTo(headings[i].position);
-            if (view == Preview || view == Split) preview->scrollToHeading(i);
-            return;
-        }
-    }
-    notify(tr("未找到章节 %1").arg(fragment));
+    const int index = headingIndex(editor->headings(),fragment);
+    if (index<0) notify(tr("未找到章节 %1").arg(fragment));
+    else jumpHeading(index);
 }
 
 void MainWindow::paletteDialog(bool commandMode, bool fullText)
@@ -562,8 +517,8 @@ void MainWindow::paletteDialog(bool commandMode, bool fullText)
             auto *item = new QListWidgetItem(e.action ? e.action->isChecked() ? check : QIcon() : fileIcon(e.path),e.title,results);
             item->setData(Type,m.id);
             item->setData(Value,m.pos);
-            item->setData(Detail,desc);
-            item->setData(CommandRow,e.action!=nullptr);
+            item->setData(ResultDelegate::Detail,desc);
+            item->setData(ResultDelegate::CommandRow,e.action!=nullptr);
             item->setData(Qt::AccessibleTextRole,e.title+" "+desc);
             const int line=results->fontMetrics().height();
             item->setSizeHint({0,e.action ? qMax(35,line+13) : qMax(52,2*line+12)});

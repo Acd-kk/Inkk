@@ -381,6 +381,9 @@ int main() {
 - `Ctrl + 1 / 2 / 3` 写作、分栏、阅读
 - `Ctrl + Shift + M` 切换源码
 - `Ctrl + \` 显示或隐藏侧栏
+- 输入 `[[` 选择笔记，按 `#` 选择章节
+- `Ctrl + G` 快速跳转到标题
+- `Ctrl + Shift + 1 / 2 / 3` 文件、大纲、文档链接
 - `Ctrl + Shift + G` 知识图谱
 - `F8 / F9 / F11` 段落聚焦、打字机、沉浸写作
 </source>
@@ -411,6 +414,9 @@ int main() {
 - `Ctrl + 1 / 2 / 3` 寫作、分欄、閱讀
 - `Ctrl + Shift + M` 切換原始碼
 - `Ctrl + \` 顯示或隱藏側邊欄
+- 輸入 `[[` 選擇筆記，按 `#` 選擇章節
+- `Ctrl + G` 快速跳至標題
+- `Ctrl + Shift + 1 / 2 / 3` 檔案、大綱、文件連結
 - `Ctrl + Shift + G` 知識圖譜
 - `F8 / F9 / F11` 段落聚焦、打字機、沉浸寫作
 </translation>
@@ -997,7 +1003,74 @@ int main() {
     </message>
 </context>
 <context>
+    <name>inkk::LinkPopup</name>
+    <message>
+        <source>链接建议</source>
+        <translation>連結建議</translation>
+    </message>
+    <message>
+        <source>Enter 插入    # 选择章节</source>
+        <translation>Enter 插入    # 選擇章節</translation>
+    </message>
+    <message>
+        <source>Enter 插入    Esc 取消</source>
+        <translation>Enter 插入    Esc 取消</translation>
+    </message>
+</context>
+<context>
     <name>inkk::MainWindow</name>
+    <message>
+        <source>文档链接</source>
+        <translation>文件連結</translation>
+    </message>
+    <message>
+        <source>链接</source>
+        <translation>連結</translation>
+    </message>
+    <message>
+        <source>出站链接  %1</source>
+        <translation>外連連結  %1</translation>
+    </message>
+    <message>
+        <source>反向链接  %1</source>
+        <translation>反向連結  %1</translation>
+    </message>
+    <message>
+        <source>搜索本文标题</source>
+        <translation>搜尋本文標題</translation>
+    </message>
+    <message>
+        <source>暂无文档链接</source>
+        <translation>尚無文件連結</translation>
+    </message>
+    <message>
+        <source>未找到目标，定位到原文</source>
+        <translation>找不到目標，前往原文</translation>
+    </message>
+    <message>
+        <source>未链接提及</source>
+        <translation>未連結的提及</translation>
+    </message>
+    <message>
+        <source>未链接提及  %1</source>
+        <translation>未連結的提及  %1</translation>
+    </message>
+    <message>
+        <source>请打开 Markdown 文稿</source>
+        <translation>請開啟 Markdown 文件</translation>
+    </message>
+    <message>
+        <source>跳转到章节</source>
+        <translation>跳至章節</translation>
+    </message>
+    <message>
+        <source>输入 [[ 关联其他笔记</source>
+        <translation>輸入 [[ 連結其他筆記</translation>
+    </message>
+    <message>
+        <source>部分文件仅索引了名称</source>
+        <translation>部分檔案僅索引名稱</translation>
+    </message>
     <message>
         <source>新建文档</source>
         <translation>新增文件</translation>
@@ -2097,42 +2170,6 @@ int main() {
         <translation>編輯器</translation>
     </message>
     <message>
-        <source>字体与排版</source>
-        <translation>字型與排版</translation>
-    </message>
-    <message>
-        <source>使用默认字体</source>
-        <translation>使用預設字型</translation>
-    </message>
-    <message>
-        <source>界面字体</source>
-        <translation>介面字型</translation>
-    </message>
-    <message>
-        <source>正文字体</source>
-        <translation>內文字型</translation>
-    </message>
-    <message>
-        <source>代码字体</source>
-        <translation>程式碼字型</translation>
-    </message>
-    <message>
-        <source>界面字号</source>
-        <translation>介面字號</translation>
-    </message>
-    <message>
-        <source>正文字号</source>
-        <translation>內文字號</translation>
-    </message>
-    <message>
-        <source>行距</source>
-        <translation>行距</translation>
-    </message>
-    <message>
-        <source>栏宽上限</source>
-        <translation>欄寬上限</translation>
-    </message>
-    <message>
         <source>写作偏好</source>
         <translation>寫作偏好</translation>
     </message>
@@ -2167,22 +2204,6 @@ int main() {
     <message>
         <source>快捷键</source>
         <translation>快速鍵</translation>
-    </message>
-    <message>
-        <source>搜索操作或快捷键</source>
-        <translation>搜尋操作或快速鍵</translation>
-    </message>
-    <message>
-        <source>操作</source>
-        <translation>操作</translation>
-    </message>
-    <message>
-        <source>恢复默认快捷键</source>
-        <translation>復原預設快速鍵</translation>
-    </message>
-    <message>
-        <source>%1 同时分配给「%2」和「%3」。</source>
-        <translation>%1 同時分配給「%2」和「%3」。</translation>
     </message>
     <message>
         <source>无法设置右键菜单</source>
@@ -2798,6 +2819,124 @@ int main() {
     <message>
         <source>请缩小范围</source>
         <translation>請縮小範圍</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::FontPicker</name>
+    <message>
+        <source>使用默认字体</source>
+        <translation>使用預設字型</translation>
+    </message>
+    <message>
+        <source>%1（未安装）</source>
+        <translation>%1（未安裝）</translation>
+    </message>
+    <message>
+        <source>搜索字体</source>
+        <translation>搜尋字型</translation>
+    </message>
+    <message>
+        <source>没有匹配的字体</source>
+        <translation>找不到符合的字型</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::NumberField</name>
+    <message>
+        <source>减小%1</source>
+        <translation>減小%1</translation>
+    </message>
+    <message>
+        <source>增大%1</source>
+        <translation>增大%1</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::ShortcutSettings</name>
+    <message>
+        <source>快捷键</source>
+        <translation>快速鍵</translation>
+    </message>
+    <message>
+        <source>恢复默认快捷键</source>
+        <translation>復原預設快速鍵</translation>
+    </message>
+    <message>
+        <source>搜索操作或快捷键</source>
+        <translation>搜尋操作或快速鍵</translation>
+    </message>
+    <message>
+        <source>操作</source>
+        <translation>操作</translation>
+    </message>
+    <message>
+        <source>没有匹配的操作</source>
+        <translation>找不到符合的操作</translation>
+    </message>
+    <message>
+        <source>按下快捷键</source>
+        <translation>按下快速鍵</translation>
+    </message>
+    <message>
+        <source>清除快捷键</source>
+        <translation>清除快速鍵</translation>
+    </message>
+    <message>
+        <source>%1 同时分配给「%2」和「%3」。</source>
+        <translation>%1 同時分配給「%2」和「%3」。</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::TypographySettings</name>
+    <message>
+        <source>字体与排版</source>
+        <translation>字型與排版</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>還原預設值</translation>
+    </message>
+    <message>
+        <source>仅恢复字体、字号、行距和栏宽</source>
+        <translation>僅還原字型、字級、行距及欄寬</translation>
+    </message>
+    <message>
+        <source>界面字体</source>
+        <translation>介面字型</translation>
+    </message>
+    <message>
+        <source>正文字体</source>
+        <translation>內文字型</translation>
+    </message>
+    <message>
+        <source>代码字体</source>
+        <translation>程式碼字型</translation>
+    </message>
+    <message>
+        <source>界面字号</source>
+        <translation>介面字號</translation>
+    </message>
+    <message>
+        <source>正文字号</source>
+        <translation>內文字號</translation>
+    </message>
+    <message>
+        <source>行距</source>
+        <translation>行距</translation>
+    </message>
+    <message>
+        <source>栏宽上限</source>
+        <translation>欄寬上限</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>預覽</translation>
+    </message>
+    <message>
+        <source>清晨 6:30，第一班渡船从北岸出发。
+河面上还有薄雾，岸边的灯一盏盏熄灭。</source>
+        <translation>清晨 6:30，第一班渡船從北岸出發。
+河面上還有薄霧，岸邊的燈一盞盞熄滅。</translation>
     </message>
 </context>
 </TS>

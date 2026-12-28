@@ -1,5 +1,6 @@
 #pragma once
 
+#include "markdown/markup.h"
 #include <QObject>
 #include <QHash>
 #include <QSet>
@@ -12,6 +13,11 @@ struct FileStamp {
     bool operator==(const FileStamp &) const = default;
 };
 
+struct Reference {
+    QString target;
+    int position;
+};
+
 struct Entry {
     QString path;
     QString relative;
@@ -21,6 +27,8 @@ struct Entry {
     QStringList tags;
     FileStamp stamp;
     bool nameOnly = false;
+    QList<Heading> headings;
+    QList<Reference> references;
 };
 struct Library {
     QString root;
@@ -34,6 +42,8 @@ struct Library {
     int resolve(const QString &from, const QString &reference) const;
 };
 Entry indexText(const QString &path, const QString &relative, const QString &text);
+Entry indexNoteOutline(const QString &path,const QString &relative,const QString &text,const Manuscript &book);
+void indexNoteLinks(Entry &entry,const Manuscript &book);
 Library scanFolder(const QString &folder, bool hidden, const Library &previous = {},
                    const QSet<QString> &invalidated = {});
 

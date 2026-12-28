@@ -1,12 +1,20 @@
-# Inkk 0.3 与 MarkVerse 的功能对照
+# Inkk 0.4 与 MarkVerse、Obsidian 的功能对照
 
 本轮以 Windows x64 桌面写作为主。对照了 MarkVerse 的[中文说明](https://github.com/markverse-app/markverse/blob/main/README.zh-CN.md)、[设计文档](https://github.com/markverse-app/markverse/blob/main/DESIGN.md)与[版本记录](https://github.com/markverse-app/markverse/releases)，并查看了它的工作区、编辑与模型配置实现。Inkk 保留 Qt 6、C++20 和本地 Markdown 文件作为基础。
+
+## 长文和笔记之间的导航
+
+- **阅读时保留文件树。** 参考 [MarkVerse 对目录和窄窗口的设计](https://github.com/markverse-app/markverse/blob/main/DESIGN.md)，在状态栏显示当前章节。点章节名或按 `Ctrl+G` 打开可搜索的[快速目录](quick-outline.png)。窗口变窄时保留图标。
+- **在正文里选到章节。** 参考 [Obsidian 的内部链接](https://obsidian.md/help/links)，用 `[[` 搜索笔记、`#` 继续选标题、`[[#` 搜索本文标题。支持别名、相对路径、同名文件和重复章节。代码块、公式和输入法组字期间会收起[候选列表](link-suggestions.png)。
+- **先读几行再决定是否跳转。** 参考 [Obsidian 的页面预览](https://obsidian.md/help/plugins/page-preview)，按住 `Ctrl` 悬停即可[查看本地摘录](note-preview.png)。写作、分栏和阅读视图都能用。预览只读取索引和已打开的文稿。
+- **回到引用的原句。** 参考 [Obsidian 的反向链接](https://obsidian.md/help/plugins/backlinks)和[出站链接](https://obsidian.md/help/plugins/outgoing-links)，用 `Ctrl+Shift+3` 打开[链接侧栏](note-mentions.png)。展开「未链接提及」再查找其他笔记里的普通文字。点选提及可以定位原词，原文件保持不变。
 
 ## 直接写作
 
 | 体验 | Inkk 的实现 | 适用范围 |
 | --- | --- | --- |
 | 纸面编辑和源码切换 | 默认在排好版的正文里输入，`Ctrl+Shift+M` 唤出源码，另有分栏和只读视图 | 使用 `QTextDocument` 和自定义排版器，源码是编辑内容 |
+| 输入光标 | 高度随正文和标题字号变化，颜色跟随主题，按设备像素对齐 | [浅色](caret.png)和[深色](caret-dark.png)样张使用 18 像素正文字号与 150% 缩放 |
 | 源码保真 | 保留列表标记、围栏信息、空白、BOM 和换行，混合换行按行差异匹配 | UTF-8 和带 BOM 的 UTF-16 文本。Windows 还支持可识别的 GBK 与 GB18030 中文文本。大规模移动重复段落时，换行匹配可能存在歧义 |
 | 行内操作 | 选区浮条、链接粘贴、符号配对、加粗、斜体、删除线、高亮、上下标、脚注、双链 | 支持常用 Markdown 扩展，原始 HTML 大多按文本显示 |
 | 内容块 | 标题、列表、任务、引用、五类提示、元数据、分隔线、表格、代码、图像、数学、图表 | 空行输入 `/` 检索并预览，可拖动段落或用键盘重排 |
@@ -61,6 +69,8 @@ Inkk 支持外部文件先只读打开、修改冲突检测、原子替换写入
 当前提供 Windows x64 免安装版和当前用户安装版。尚无 macOS 访达扩展、其他平台实机验收、代码签名或线上自动更新服务。发行文件不会访问 MarkVerse 的发布渠道。
 
 ## 验证范围
+
+- `notelinks_test` 检查同名文件、标题、输入法合成事件、未保存改动、代码块、预览和链接定位。Windows 上的原生测试使用独立桌面，覆盖 100%、125%、150%、175% 和 200% 缩放。
 
 - Windows 11 x64 上按 Qt 6.10.1、MinGW 13.1、C++20 构建。覆盖五种语言、文档读写、编辑操作、工作区、图表、会话、导出、助手、增量排版与配色。Python 3 可用时额外检查 DOCX 的文件引用和 XML 结构。
 - `interaction_test` 模拟鼠标和键盘操作，检查文稿切换、选区、查找、侧栏、分栏、编辑与保存。`layout_test` 对 1,050 次随机编辑和 1,950 次多行增删比较增量与完整解析结果。`inkk_bench` 可复测长文输入延迟，数字不包括磁盘写入与分栏预览。

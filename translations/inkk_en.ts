@@ -381,6 +381,9 @@ int main() {
 - `Ctrl + 1 / 2 / 3` 写作、分栏、阅读
 - `Ctrl + Shift + M` 切换源码
 - `Ctrl + \` 显示或隐藏侧栏
+- 输入 `[[` 选择笔记，按 `#` 选择章节
+- `Ctrl + G` 快速跳转到标题
+- `Ctrl + Shift + 1 / 2 / 3` 文件、大纲、文档链接
 - `Ctrl + Shift + G` 知识图谱
 - `F8 / F9 / F11` 段落聚焦、打字机、沉浸写作
 </source>
@@ -411,6 +414,9 @@ int main() {
 - `Ctrl + 1 / 2 / 3` Write, split, read
 - `Ctrl + Shift + M` Toggle source
 - `Ctrl + \` Toggle sidebar
+- Type `[[` to choose a note and `#` to choose a heading
+- `Ctrl + G` Jump to heading
+- `Ctrl + Shift + 1 / 2 / 3` Files, outline and document links
 - `Ctrl + Shift + G` Knowledge graph
 - `F8 / F9 / F11` Paragraph focus, typewriter, distraction-free writing
 </translation>
@@ -997,7 +1003,74 @@ Original selection
     </message>
 </context>
 <context>
+    <name>inkk::LinkPopup</name>
+    <message>
+        <source>链接建议</source>
+        <translation>Link suggestions</translation>
+    </message>
+    <message>
+        <source>Enter 插入    # 选择章节</source>
+        <translation>Enter to insert    # for headings</translation>
+    </message>
+    <message>
+        <source>Enter 插入    Esc 取消</source>
+        <translation>Enter to insert    Esc to cancel</translation>
+    </message>
+</context>
+<context>
     <name>inkk::MainWindow</name>
+    <message>
+        <source>文档链接</source>
+        <translation>Note links</translation>
+    </message>
+    <message>
+        <source>链接</source>
+        <translation>Links</translation>
+    </message>
+    <message>
+        <source>出站链接  %1</source>
+        <translation>Outgoing links  %1</translation>
+    </message>
+    <message>
+        <source>反向链接  %1</source>
+        <translation>Backlinks  %1</translation>
+    </message>
+    <message>
+        <source>搜索本文标题</source>
+        <translation>Search headings</translation>
+    </message>
+    <message>
+        <source>暂无文档链接</source>
+        <translation>No note links yet</translation>
+    </message>
+    <message>
+        <source>未找到目标，定位到原文</source>
+        <translation>Target missing · Show source</translation>
+    </message>
+    <message>
+        <source>未链接提及</source>
+        <translation>Unlinked mentions</translation>
+    </message>
+    <message>
+        <source>未链接提及  %1</source>
+        <translation>Unlinked mentions  %1</translation>
+    </message>
+    <message>
+        <source>请打开 Markdown 文稿</source>
+        <translation>Open a Markdown note</translation>
+    </message>
+    <message>
+        <source>跳转到章节</source>
+        <translation>Go to heading</translation>
+    </message>
+    <message>
+        <source>输入 [[ 关联其他笔记</source>
+        <translation>Type [[ to link a note</translation>
+    </message>
+    <message>
+        <source>部分文件仅索引了名称</source>
+        <translation>Some files indexed by name only</translation>
+    </message>
     <message>
         <source>新建文档</source>
         <translation>New document</translation>
@@ -1144,7 +1217,7 @@ Original selection
     </message>
     <message>
         <source>常驻格式工具栏</source>
-        <translation>Always show formatting toolbar</translation>
+        <translation>Pin the formatting toolbar</translation>
     </message>
     <message>
         <source>段落聚焦</source>
@@ -2097,42 +2170,6 @@ Original selection
         <translation>Editor</translation>
     </message>
     <message>
-        <source>字体与排版</source>
-        <translation>Fonts and layout</translation>
-    </message>
-    <message>
-        <source>使用默认字体</source>
-        <translation>Default font</translation>
-    </message>
-    <message>
-        <source>界面字体</source>
-        <translation>Interface font</translation>
-    </message>
-    <message>
-        <source>正文字体</source>
-        <translation>Body font</translation>
-    </message>
-    <message>
-        <source>代码字体</source>
-        <translation>Code font</translation>
-    </message>
-    <message>
-        <source>界面字号</source>
-        <translation>Interface size</translation>
-    </message>
-    <message>
-        <source>正文字号</source>
-        <translation>Body size</translation>
-    </message>
-    <message>
-        <source>行距</source>
-        <translation>Line spacing</translation>
-    </message>
-    <message>
-        <source>栏宽上限</source>
-        <translation>Maximum width</translation>
-    </message>
-    <message>
         <source>写作偏好</source>
         <translation>Writing preferences</translation>
     </message>
@@ -2142,11 +2179,11 @@ Original selection
     </message>
     <message>
         <source>选中文字后显示格式浮条</source>
-        <translation>Show formatting tools on selection</translation>
+        <translation>Toolbar on text selection</translation>
     </message>
     <message>
         <source>源码视图显示行号</source>
-        <translation>Show line numbers in source view</translation>
+        <translation>Line numbers in source view</translation>
     </message>
     <message>
         <source>显示滚动进度</source>
@@ -2158,31 +2195,15 @@ Original selection
     </message>
     <message>
         <source>仅突出当前段落</source>
-        <translation>Highlight only the current paragraph</translation>
+        <translation>Focus on current paragraph</translation>
     </message>
     <message>
         <source>让当前行保持在屏幕中间</source>
-        <translation>Keep the current line centered</translation>
+        <translation>Center the current line</translation>
     </message>
     <message>
         <source>快捷键</source>
         <translation>Shortcuts</translation>
-    </message>
-    <message>
-        <source>搜索操作或快捷键</source>
-        <translation>Search actions or shortcuts</translation>
-    </message>
-    <message>
-        <source>操作</source>
-        <translation>Action</translation>
-    </message>
-    <message>
-        <source>恢复默认快捷键</source>
-        <translation>Restore default shortcuts</translation>
-    </message>
-    <message>
-        <source>%1 同时分配给「%2」和「%3」。</source>
-        <translation>%1 is assigned to both “%2” and “%3”.</translation>
     </message>
     <message>
         <source>无法设置右键菜单</source>
@@ -2798,6 +2819,124 @@ Original selection
     <message>
         <source>请缩小范围</source>
         <translation>Narrow the search</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::FontPicker</name>
+    <message>
+        <source>使用默认字体</source>
+        <translation>Default font</translation>
+    </message>
+    <message>
+        <source>%1（未安装）</source>
+        <translation>%1 (not installed)</translation>
+    </message>
+    <message>
+        <source>搜索字体</source>
+        <translation>Search fonts</translation>
+    </message>
+    <message>
+        <source>没有匹配的字体</source>
+        <translation>No matching fonts</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::NumberField</name>
+    <message>
+        <source>减小%1</source>
+        <translation>Decrease %1</translation>
+    </message>
+    <message>
+        <source>增大%1</source>
+        <translation>Increase %1</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::ShortcutSettings</name>
+    <message>
+        <source>快捷键</source>
+        <translation>Shortcuts</translation>
+    </message>
+    <message>
+        <source>恢复默认快捷键</source>
+        <translation>Restore default shortcuts</translation>
+    </message>
+    <message>
+        <source>搜索操作或快捷键</source>
+        <translation>Search actions or shortcuts</translation>
+    </message>
+    <message>
+        <source>操作</source>
+        <translation>Action</translation>
+    </message>
+    <message>
+        <source>没有匹配的操作</source>
+        <translation>No matching actions</translation>
+    </message>
+    <message>
+        <source>按下快捷键</source>
+        <translation>Press a shortcut</translation>
+    </message>
+    <message>
+        <source>清除快捷键</source>
+        <translation>Clear shortcut</translation>
+    </message>
+    <message>
+        <source>%1 同时分配给「%2」和「%3」。</source>
+        <translation>%1 is assigned to both “%2” and “%3”.</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::TypographySettings</name>
+    <message>
+        <source>字体与排版</source>
+        <translation>Fonts and layout</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>Reset to defaults</translation>
+    </message>
+    <message>
+        <source>仅恢复字体、字号、行距和栏宽</source>
+        <translation>Reset only fonts, sizes, line spacing and text width</translation>
+    </message>
+    <message>
+        <source>界面字体</source>
+        <translation>Interface font</translation>
+    </message>
+    <message>
+        <source>正文字体</source>
+        <translation>Body font</translation>
+    </message>
+    <message>
+        <source>代码字体</source>
+        <translation>Code font</translation>
+    </message>
+    <message>
+        <source>界面字号</source>
+        <translation>Interface size</translation>
+    </message>
+    <message>
+        <source>正文字号</source>
+        <translation>Body size</translation>
+    </message>
+    <message>
+        <source>行距</source>
+        <translation>Line spacing</translation>
+    </message>
+    <message>
+        <source>栏宽上限</source>
+        <translation>Maximum width</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>Preview</translation>
+    </message>
+    <message>
+        <source>清晨 6:30，第一班渡船从北岸出发。
+河面上还有薄雾，岸边的灯一盏盏熄灭。</source>
+        <translation>At 6:30 the first ferry leaves the north bank.
+In the mist, the lights go out one by one.</translation>
     </message>
 </context>
 </TS>

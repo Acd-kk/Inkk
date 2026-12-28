@@ -381,6 +381,9 @@ int main() {
 - `Ctrl + 1 / 2 / 3` 写作、分栏、阅读
 - `Ctrl + Shift + M` 切换源码
 - `Ctrl + \` 显示或隐藏侧栏
+- 输入 `[[` 选择笔记，按 `#` 选择章节
+- `Ctrl + G` 快速跳转到标题
+- `Ctrl + Shift + 1 / 2 / 3` 文件、大纲、文档链接
 - `Ctrl + Shift + G` 知识图谱
 - `F8 / F9 / F11` 段落聚焦、打字机、沉浸写作
 </source>
@@ -411,6 +414,9 @@ int main() {
 - `Ctrl + 1 / 2 / 3` 執筆、分割、閲覧
 - `Ctrl + Shift + M` ソースを切り替え
 - `Ctrl + \` サイドバーを切り替え
+- `[[` でノートを選択し、`#` で見出しを選択
+- `Ctrl + G` 見出しに移動
+- `Ctrl + Shift + 1 / 2 / 3` ファイル、アウトライン、文書リンク
 - `Ctrl + Shift + G` 知識グラフ
 - `F8 / F9 / F11` 段落に集中、タイプライター、集中執筆
 </translation>
@@ -997,7 +1003,74 @@ int main() {
     </message>
 </context>
 <context>
+    <name>inkk::LinkPopup</name>
+    <message>
+        <source>链接建议</source>
+        <translation>リンク候補</translation>
+    </message>
+    <message>
+        <source>Enter 插入    # 选择章节</source>
+        <translation>Enter で挿入    # で見出しを選択</translation>
+    </message>
+    <message>
+        <source>Enter 插入    Esc 取消</source>
+        <translation>Enter で挿入    Esc でキャンセル</translation>
+    </message>
+</context>
+<context>
     <name>inkk::MainWindow</name>
+    <message>
+        <source>文档链接</source>
+        <translation>ノートのリンク</translation>
+    </message>
+    <message>
+        <source>链接</source>
+        <translation>リンク</translation>
+    </message>
+    <message>
+        <source>出站链接  %1</source>
+        <translation>発リンク  %1</translation>
+    </message>
+    <message>
+        <source>反向链接  %1</source>
+        <translation>バックリンク  %1</translation>
+    </message>
+    <message>
+        <source>搜索本文标题</source>
+        <translation>見出しを検索</translation>
+    </message>
+    <message>
+        <source>暂无文档链接</source>
+        <translation>リンクはまだありません</translation>
+    </message>
+    <message>
+        <source>未找到目标，定位到原文</source>
+        <translation>参照先なし · 本文を表示</translation>
+    </message>
+    <message>
+        <source>未链接提及</source>
+        <translation>未リンクのメンション</translation>
+    </message>
+    <message>
+        <source>未链接提及  %1</source>
+        <translation>未リンクのメンション  %1</translation>
+    </message>
+    <message>
+        <source>请打开 Markdown 文稿</source>
+        <translation>Markdown を開いてください</translation>
+    </message>
+    <message>
+        <source>跳转到章节</source>
+        <translation>見出しへ移動</translation>
+    </message>
+    <message>
+        <source>输入 [[ 关联其他笔记</source>
+        <translation>[[ でノートをリンク</translation>
+    </message>
+    <message>
+        <source>部分文件仅索引了名称</source>
+        <translation>一部はファイル名のみ</translation>
+    </message>
     <message>
         <source>新建文档</source>
         <translation>新規文書</translation>
@@ -2002,7 +2075,7 @@ int main() {
     </message>
     <message>
         <source>界面语言（重启生效）</source>
-        <translation>表示言語（再起動後に反映）</translation>
+        <translation>言語（再起動で反映）</translation>
     </message>
     <message>
         <source>浅色</source>
@@ -2014,7 +2087,7 @@ int main() {
     </message>
     <message>
         <source>跟随系统</source>
-        <translation>システムに従う</translation>
+        <translation>システム</translation>
     </message>
     <message>
         <source>明暗模式</source>
@@ -2097,42 +2170,6 @@ int main() {
         <translation>エディター</translation>
     </message>
     <message>
-        <source>字体与排版</source>
-        <translation>フォントと組版</translation>
-    </message>
-    <message>
-        <source>使用默认字体</source>
-        <translation>既定のフォント</translation>
-    </message>
-    <message>
-        <source>界面字体</source>
-        <translation>画面フォント</translation>
-    </message>
-    <message>
-        <source>正文字体</source>
-        <translation>本文フォント</translation>
-    </message>
-    <message>
-        <source>代码字体</source>
-        <translation>コードフォント</translation>
-    </message>
-    <message>
-        <source>界面字号</source>
-        <translation>画面の文字サイズ</translation>
-    </message>
-    <message>
-        <source>正文字号</source>
-        <translation>本文の文字サイズ</translation>
-    </message>
-    <message>
-        <source>行距</source>
-        <translation>行間</translation>
-    </message>
-    <message>
-        <source>栏宽上限</source>
-        <translation>最大幅</translation>
-    </message>
-    <message>
         <source>写作偏好</source>
         <translation>執筆設定</translation>
     </message>
@@ -2167,22 +2204,6 @@ int main() {
     <message>
         <source>快捷键</source>
         <translation>ショートカット</translation>
-    </message>
-    <message>
-        <source>搜索操作或快捷键</source>
-        <translation>操作やショートカットを検索</translation>
-    </message>
-    <message>
-        <source>操作</source>
-        <translation>操作</translation>
-    </message>
-    <message>
-        <source>恢复默认快捷键</source>
-        <translation>既定のショートカットに戻す</translation>
-    </message>
-    <message>
-        <source>%1 同时分配给「%2」和「%3」。</source>
-        <translation>%1 は「%2」と「%3」の両方に割り当てられています。</translation>
     </message>
     <message>
         <source>无法设置右键菜单</source>
@@ -2242,7 +2263,7 @@ int main() {
     </message>
     <message>
         <source>A4 纸张，自动分页。标题可生成分级书签。</source>
-        <translation>A4 に自動で改ページします。見出しから階層しおりを作成できます。</translation>
+        <translation>A4 で自動改ページ。見出しから階層付きのしおりを作れます。</translation>
     </message>
     <message>
         <source>标题、表格和常用公式可以在 Word 中继续编辑。图表以图片嵌入。</source>
@@ -2254,7 +2275,7 @@ int main() {
     </message>
     <message>
         <source>输出一张连续图片。长文建议使用 1× 或 PDF。</source>
-        <translation>1 枚の連続画像を作成します。長文には 1 倍か PDF をおすすめします。</translation>
+        <translation>縦長の画像を作成。長文には 1× か PDF がおすすめです。</translation>
     </message>
     <message>
         <source>生成章节书签</source>
@@ -2798,6 +2819,124 @@ int main() {
     <message>
         <source>请缩小范围</source>
         <translation>範囲を絞ってください</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::FontPicker</name>
+    <message>
+        <source>使用默认字体</source>
+        <translation>既定のフォント</translation>
+    </message>
+    <message>
+        <source>%1（未安装）</source>
+        <translation>%1（未インストール）</translation>
+    </message>
+    <message>
+        <source>搜索字体</source>
+        <translation>フォントを検索</translation>
+    </message>
+    <message>
+        <source>没有匹配的字体</source>
+        <translation>該当するフォントがありません</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::NumberField</name>
+    <message>
+        <source>减小%1</source>
+        <translation>%1を小さくする</translation>
+    </message>
+    <message>
+        <source>增大%1</source>
+        <translation>%1を大きくする</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::ShortcutSettings</name>
+    <message>
+        <source>快捷键</source>
+        <translation>ショートカット</translation>
+    </message>
+    <message>
+        <source>恢复默认快捷键</source>
+        <translation>既定値に戻す</translation>
+    </message>
+    <message>
+        <source>搜索操作或快捷键</source>
+        <translation>操作やショートカットを検索</translation>
+    </message>
+    <message>
+        <source>操作</source>
+        <translation>操作</translation>
+    </message>
+    <message>
+        <source>没有匹配的操作</source>
+        <translation>該当する操作がありません</translation>
+    </message>
+    <message>
+        <source>按下快捷键</source>
+        <translation>キーを入力</translation>
+    </message>
+    <message>
+        <source>清除快捷键</source>
+        <translation>ショートカットを解除</translation>
+    </message>
+    <message>
+        <source>%1 同时分配给「%2」和「%3」。</source>
+        <translation>%1 は「%2」と「%3」の両方に割り当てられています。</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::TypographySettings</name>
+    <message>
+        <source>字体与排版</source>
+        <translation>フォントと組版</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>既定値に戻す</translation>
+    </message>
+    <message>
+        <source>仅恢复字体、字号、行距和栏宽</source>
+        <translation>フォント、文字サイズ、行間、本文の幅のみを元に戻します</translation>
+    </message>
+    <message>
+        <source>界面字体</source>
+        <translation>画面フォント</translation>
+    </message>
+    <message>
+        <source>正文字体</source>
+        <translation>本文フォント</translation>
+    </message>
+    <message>
+        <source>代码字体</source>
+        <translation>コードフォント</translation>
+    </message>
+    <message>
+        <source>界面字号</source>
+        <translation>画面の文字サイズ</translation>
+    </message>
+    <message>
+        <source>正文字号</source>
+        <translation>本文の文字サイズ</translation>
+    </message>
+    <message>
+        <source>行距</source>
+        <translation>行間</translation>
+    </message>
+    <message>
+        <source>栏宽上限</source>
+        <translation>最大幅</translation>
+    </message>
+    <message>
+        <source>预览</source>
+        <translation>プレビュー</translation>
+    </message>
+    <message>
+        <source>清晨 6:30，第一班渡船从北岸出发。
+河面上还有薄雾，岸边的灯一盏盏熄灭。</source>
+        <translation>朝 6:30、始発の渡し船が北岸を離れる。
+朝霧の中、岸の明かりが一つずつ消えていく。</translation>
     </message>
 </context>
 </TS>

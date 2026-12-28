@@ -74,7 +74,14 @@ MarkdownPreview::MarkdownPreview(QWidget *parent, Column layout) : QTextBrowser(
             auto asset = book.assets[id];
             emit figureRequested(asset.figure,asset.source,line);
         } else if (url.toString().startsWith('#')) {
-            scrollToAnchor(url.fragment());
+            const auto fragment=url.fragment(QUrl::FullyDecoded);
+            QList<Heading> sections;
+            for (const auto &section : std::as_const(book.sections))
+                if (section.block.kind==Kind::Heading)
+                    sections.append({section.block.depth,0,withoutMarkup(section.text),section.id});
+            const int index=headingIndex(sections,fragment);
+            if (index>=0) scrollToHeading(index);
+            else scrollToAnchor(fragment);
         } else emit linkRequested(url.toString(QUrl::FullyEncoded));
     });
 }

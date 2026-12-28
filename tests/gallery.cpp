@@ -622,7 +622,23 @@ flowchart LR
     w.openPath(dir.path());
     w.openPath(dir.filePath("声音索引.md"));
     w.openPath(dir.filePath("沿河街的声音.md"));
-    capture("workspace",600);
+    auto *files=w.findChild<QTreeWidget *>("documents");
+    if (!files || !QTest::qWaitFor([&]{return files->topLevelItemCount()>0;})) return 64;
+    auto *interviews=files->findItems("采访",Qt::MatchExactly).value(0);
+    if (!interviews) return 65;
+    interviews->setExpanded(true);
+    capture("workspace");
+    if (app.arguments().contains("--folders")) {
+        // The index may have been refreshed while the editor was rendering.
+        auto *folder=files->findItems("采访",Qt::MatchExactly).value(0);
+        auto *sidebar=w.findChild<QWidget *>("sidebar");
+        if (!folder || !sidebar || !sidebar->isAncestorOf(files)) return 66;
+        files->setCurrentItem(folder);
+        auto area=sidebar->rect();
+        const auto last=files->visualItemRect(folder->child(folder->childCount()-1));
+        area.setBottom(files->viewport()->mapTo(sidebar,last.bottomLeft()).y()+3);
+        return sidebar->grab(area).save("gallery/folders.png") ? 0 : 67;
+    }
     auto run=[&](QString key){w.findChild<QAction *>("action."+key)->trigger();};
     if (app.arguments().contains("--windows")) {
         run("theme");

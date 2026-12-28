@@ -4,8 +4,11 @@
 #include "workspace/graph.h"
 #include "markdown/markdowncommands.h"
 #include "editor/markdowneditor.h"
+#include "editor/linkpopup.h"
 #include "preview/markdownpreview.h"
 #include "ui/searchbar.h"
+#include "ui/resultdelegate.h"
+#include "ui/workspacetree.h"
 
 #include <QButtonGroup>
 #include <QDesktopServices>
@@ -26,15 +29,46 @@
 #include <QTabBar>
 #include <QStackedWidget>
 #include <QStyleOptionTab>
+#include <QStyleOptionToolButton>
 #include <QPushButton>
 #include <QProgressBar>
-#include <QTreeWidget>
 
 namespace inkk {
 namespace {
 
 constexpr int titleHeight = 42;
 constexpr int footerHeight = 38;
+
+#ifdef Q_OS_WIN
+class CaptionButton final : public QToolButton
+{
+public:
+    CaptionButton(const QString &name, Glyph glyph, const QString &label)
+    {
+        setObjectName(name);
+        setAccessibleName(label);
+        setProperty("caption",true);
+        setFocusPolicy(Qt::TabFocus);
+        setFixedSize(44,titleHeight-1);
+        setIconSize({15,15});
+        setGlyph(this,glyph);
+        if (glyph == Glyph::Close)
+            whiteCross = inkk::icon(glyph,Qt::white,iconSize().width());
+    }
+
+protected:
+    void initStyleOption(QStyleOptionToolButton *option) const override
+    {
+        QToolButton::initStyleOption(option);
+        // Keyboard and touch presses can show the red background without a hover.
+        if (!whiteCross.isNull() && (option->state & (QStyle::State_MouseOver | QStyle::State_Sunken)))
+            option->icon = whiteCross;
+    }
+
+private:
+    QIcon whiteCross;
+};
+#endif
 
 class CornerGrip final : public QSizeGrip
 {
@@ -219,6 +253,10 @@ void MainWindow::buildUi()
     main->addWidget(body, 1);
     main->addWidget(status = buildStatus());
     setCentralWidget(page);
+    linkPopup = new LinkPopup(editor,preview,deck,[this]{
+        return qMakePair(active ? active->path : QString{},navigationLibrary());
+    });
+    connect(&workspace,&WorkspaceIndex::changed,linkPopup,&LinkPopup::reset);
     exitFocus = toolButton(Glyph::ExitFocus,tr("退出沉浸写作"),17);
     exitFocus->setObjectName("exitFocus");
     exitFocus->setParent(deck);
@@ -227,7 +265,7 @@ void MainWindow::buildUi()
     exitFocus->setMouseTracking(true);
     exitFocus->hide();
     connect(exitFocus,&QToolButton::clicked,this,&MainWindow::toggleFocus);
-    showSidebar(qBound(0,settings.value("sidebarSection").toInt(),1),false);
+    showSidebar(qBound(0,settings.value("sidebarSection").toInt(),2),false);
     auto escape = [this] {
         if (floating) focusWriting();
         else if (search->isVisible()) search->dismiss();
@@ -256,11 +294,14 @@ QWidget *MainWindow::buildSidebar()
     auto *header = panel("sideHeader");
     header->setFixedHeight(49);
     auto *sections = row(header,12,3);
-    auto section = [&](const QString &name, const QString &title, int index) {
+    auto section = [&](const QString &name, const QString &title, int index, Glyph glyph) {
         auto *b = new QToolButton;
         b->setObjectName(name);
         b->setProperty("section",true);
         b->setText(title);
+        b->setAccessibleName(title);
+        b->setIconSize({16,16});
+        setGlyph(b,glyph);
         b->setToolButtonStyle(Qt::ToolButtonTextOnly);
         b->setCheckable(true);
         b->setCursor(Qt::PointingHandCursor);
@@ -270,8 +311,9 @@ QWidget *MainWindow::buildSidebar()
         connect(b,&QToolButton::clicked,this,[this,index]{showSidebar(index);});
         return b;
     };
-    fileSection = section("filesSection",tr("文件"),0);
-    outlineSection = section("outlineSection",tr("大纲"),1);
+    fileSection = section("filesSection",tr("文件"),0,Glyph::Folder);
+    outlineSection = section("outlineSection",tr("大纲"),1,Glyph::Outline);
+    linkSection = section("linksSection",tr("链接"),2,Glyph::Link);
     sections->addStretch();
     auto *find = toolButton(Glyph::Search,tr("搜索工作区正文"),17);
     find->setObjectName("workspaceSearch");
@@ -307,23 +349,17 @@ QWidget *MainWindow::buildSidebar()
     menuAt(workspaceButton, treeMenu);
     fileList->addWidget(filesTop);
 
-    documents = new QTreeWidget;
-    documents->setObjectName("documents");
-    documents->setHeaderHidden(true);
-    documents->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    documents->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    documents->setIconSize({16,16});
-    documents->setIndentation(16);
-    documents->setRootIsDecorated(false);
-    documents->setMinimumHeight(54);
-    documents->setTextElideMode(Qt::ElideMiddle);
+    documents = new WorkspaceTree(style.colors);
     documents->setAccessibleName(tr("文档列表"));
-    documents->setUniformRowHeights(true);
-    documents->viewport()->setCursor(Qt::PointingHandCursor);
-    documents->setContextMenuPolicy(Qt::CustomContextMenu);
-    documents->setExpandsOnDoubleClick(false);
+    connect(documents,&WorkspaceTree::refreshRequested,this,&MainWindow::populateDocuments,Qt::QueuedConnection);
     connect(documents,&QTreeWidget::customContextMenuRequested,this,&MainWindow::treeContextMenu);
     connect(documents,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem *item){activateItem(item);});
+    connect(documents,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
+        // The first click opened the file. Return focus without opening it twice.
+        if (!active || item->data(0,Qt::UserRole)!="file") return;
+        const auto path=item->data(0,Qt::UserRole+1).toString();
+        if (active->path==path || fileIdentity(active->path)==fileIdentity(path)) focusWriting();
+    });
     connect(documents,&QTreeWidget::itemExpanded,this,[this](QTreeWidgetItem *item){
         expandedPaths.insert(item->data(0,Qt::UserRole+1).toString());
         expandFolder(item);
@@ -362,6 +398,16 @@ QWidget *MainWindow::buildSidebar()
     outline->setAccessibleName(tr("文档大纲"));
     outline->setMinimumHeight(45);
     sidePages->addWidget(outline);
+    linkList = sideList("documentLinks");
+    linkList->setItemDelegate(new ResultDelegate(style.colors,linkList));
+    linkList->setAccessibleName(action["links"]->text());
+    linkList->setUniformItemSizes(false);
+    linkList->setMouseTracking(true);
+    linkList->setMinimumHeight(45);
+    sidePages->addWidget(linkList);
+    connect(linkList,&QListWidget::itemClicked,this,&MainWindow::followReference);
+    for (auto key : {Qt::Key_Return,Qt::Key_Enter,Qt::Key_Space})
+        new QShortcut(key,linkList,[this]{followReference(linkList->currentItem());},Qt::WidgetShortcut);
     column->addWidget(sidePages,1);
     auto *footer = panel("sideFooter");
     footer->setFixedHeight(footerHeight);
@@ -616,17 +662,12 @@ QWidget *MainWindow::buildTitleBar()
     line->addWidget(more);
 #ifdef Q_OS_WIN
     addDivider(line);
-    auto *minimize = toolButton(Glyph::Minimize, tr("最小化"), 15);
-    maximizeButton = toolButton(Glyph::Maximize, tr("最大化"), 15);
-    auto *close = toolButton(Glyph::Close, tr("关闭"), 15);
-    minimize->setObjectName("minimize");
-    maximizeButton->setObjectName("maximize");
-    close->setObjectName("close");
-    for (auto *button : {minimize, maximizeButton, close}) {
-        button->setProperty("caption",true);
-        button->setFixedSize(44,titleHeight-1);
-        line->addWidget(button);
-    }
+    auto *minimize = new CaptionButton("minimize", Glyph::Minimize, tr("最小化"));
+    maximizeButton = new CaptionButton("maximize", Glyph::Maximize, tr("最大化"));
+    auto *close = new CaptionButton("close", Glyph::Close, tr("关闭"));
+    line->addWidget(minimize);
+    line->addWidget(maximizeButton);
+    line->addWidget(close);
     connect(minimize, &QToolButton::clicked, this, &QWidget::showMinimized);
     connect(maximizeButton, &QToolButton::clicked, this, [this] {
         isMaximized() ? showNormal() : showMaximized();
@@ -716,6 +757,13 @@ QWidget *MainWindow::buildStatus()
         line->addWidget(*item);
     }
     line->addStretch();
+    sectionButton = toolButton(Glyph::Outline,action["jumpHeading"]->text(),16);
+    sectionButton->setObjectName("sectionJump");
+    sectionButton->setFixedHeight(27);
+    sectionButton->hide();
+    line->addWidget(sectionButton);
+    line->addSpacing(9);
+    connect(sectionButton,&QToolButton::clicked,action["jumpHeading"],&QAction::trigger);
     modes = new QButtonGroup(this);
     const QList<Glyph> glyphs{Glyph::Edit, Glyph::Split, Glyph::Eye, Glyph::Code};
     const QStringList names{tr("写作"), tr("分栏"), tr("阅读"), tr("源码")};

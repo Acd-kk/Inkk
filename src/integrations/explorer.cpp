@@ -1,10 +1,12 @@
 #include "desktop.h"
+#include "traymenu.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QSettings>
 #include <QToolTip>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QScreen>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -129,6 +131,27 @@ QString menuKey(bool background)
 QString executable() { return QDir::toNativeSeparators(QCoreApplication::applicationFilePath()); }
 } // namespace
 
+QRect trayOverflow(QScreen *screen,QPoint anchor)
+{
+    if (!screen) return {};
+    // On Windows only the screen-relative offset is scaled by Qt. Keep
+    // negative monitor origins intact when converting the shell's pixels.
+    const QPoint origin=screen->geometry().topLeft();
+    const auto scale=screen->devicePixelRatio();
+    const auto point=origin+(anchor-origin)*scale;
+    for (auto name : {L"TopLevelWindowForOverflowXamlIsland",L"NotifyIconOverflowWindow"}) {
+        HWND panel=nullptr;
+        while ((panel=FindWindowExW(nullptr,panel,name,nullptr))) {
+            RECT r{};
+            if (!IsWindowVisible(panel) || !GetWindowRect(panel,&r) ||
+                !PtInRect(&r,{point.x(),point.y()})) continue;
+            const QPoint topLeft=origin+(QPoint(r.left,r.top)-origin)/scale;
+            return {topLeft,QSize(qRound((r.right-r.left)/scale),qRound((r.bottom-r.top)/scale))};
+        }
+    }
+    return {};
+}
+
 QString explorerSelection(bool &held)
 {
     // Opt-in only. Check Space exclusively while a shell file pane owns focus.
@@ -187,6 +210,7 @@ bool contextMenu(bool enabled)
     return true;
 }
 #else
+QRect trayOverflow(QScreen *,QPoint) {return {};}
 QString explorerSelection(bool &) {return {};}
 bool hasContextMenu() {return false;}
 bool contextMenu(bool) {return false;}

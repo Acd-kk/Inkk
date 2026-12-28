@@ -35,6 +35,7 @@ public:
     void pastePlainText();
     void showBlockTools(const QPoint &point, int line);
     void jumpTo(int position);
+    QString linkAtPosition(QPointF viewportPoint) const;
 
 signals:
     void slashRequested();
@@ -42,6 +43,7 @@ signals:
     void figureRequested(const inkk::Figure &figure, const QString &source, int line);
     void assetPasted(QImage image);
     void localLinkRequested(const QString &target);
+    void inputEdited();
     void editLinkRequested();
     void openDocumentRequested(const QString &path);
     void zoomRequested(int delta);
