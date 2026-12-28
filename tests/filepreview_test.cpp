@@ -79,6 +79,7 @@ private slots:
         Package docx;
         docx.add("word/document.xml","<w:document xmlns:w=\"urn:word\" xmlns:a=\"urn:drawing\" xmlns:r=\"urn:rel\"><w:body>"
                  "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>中文 &amp; &lt;文字&gt;</w:t></w:r>"
+                 "<w:r><w:t xml:space=\"preserve\"> </w:t></w:r><w:r><w:t>text</w:t></w:r>"
                  "<w:del><w:r><w:t>已删</w:t></w:r></w:del><w:r><w:drawing><a:blip r:embed=\"pic\"/>"
                  "<a:blip r:embed=\"remote\"/></w:drawing></w:r></w:p></w:body></w:document>");
         docx.add("word/_rels/document.xml.rels","<Relationships><Relationship Id=\"pic\" Target=\"media/A.png\"/>"
@@ -88,6 +89,7 @@ private slots:
         QCOMPARE(illustrated.images.size(),1);
         QCOMPARE(illustrated.images[0].size(),QSize(640,360));
         QVERIFY(illustrated.html.contains("<b>中文 &amp; &lt;文字&gt;</b>"));
+        QVERIFY2(illustrated.html.contains("&nbsp;text"),qPrintable(illustrated.html.left(320)));
         QVERIFY(!illustrated.html.contains("已删") && !illustrated.html.contains("https:"));
     }
 
@@ -153,17 +155,30 @@ private slots:
         const auto photo=loadFilePreview(picture,style);
         QCOMPARE(photo.kind,PreviewKind::Picture);
         QCOMPARE(photo.page.size(),QSize(640,360));
-#ifdef Q_OS_WIN
+#ifdef INKK_PDF_PREVIEW
         const auto first=QtConcurrent::run(loadFilePreview,pdf,style,0).result();
         QCOMPARE(first.kind,PreviewKind::Pdf);
         QVERIFY2(!first.page.isNull(),qPrintable(first.message));
         QCOMPARE(first.pages,2);
         QCOMPARE(first.pageNumber,0);
+#ifndef Q_OS_WIN
+        // Qt PDF renders into our pixel buffer. The Windows system renderer
+        // can scale its output with the display.
+        QVERIFY2(first.page.width()<=1800 && first.page.height()<=2500,
+                 qPrintable(QString("%1 x %2").arg(first.page.width()).arg(first.page.height())));
+#endif
         const auto last=QtConcurrent::run(loadFilePreview,pdf,style,5).result();
         QCOMPARE(last.pageNumber,1);
         QCOMPARE(last.page.size(),first.page.size());
         QVERIFY(first.page!=last.page);
+#else
+        const auto fallback=loadFilePreview(pdf,style);
+        QCOMPARE(fallback.kind,PreviewKind::Pdf);
+        QVERIFY(!fallback.message.isEmpty() && !fallback.paged() && fallback.page.isNull());
 #endif
+        const auto broken=previewOf("invalid.pdf","%PDF-1.7\nincomplete");
+        QCOMPARE(broken.kind,PreviewKind::Pdf);
+        QVERIFY(!broken.message.isEmpty() && !broken.paged() && broken.page.isNull());
     }
 
     void switchingTabsAndDocuments()
@@ -230,7 +245,7 @@ private slots:
         QVERIFY(preview->filePath().isEmpty() && !preview->isVisible());
         QVERIFY(src.open(QIODevice::ReadOnly));
         QCOMPARE(src.readAll(),bytes);
-#ifdef Q_OS_WIN
+#ifdef INKK_PDF_PREVIEW
         QVERIFY(window.openPath(pdf));
         QTRY_VERIFY_WITH_TIMEOUT(!preview->loadingFile(),15000);
         auto *next=window.findChild<QToolButton *>("pageNext");

@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include "editor/markdowneditor.h"
 #include "ui/searchbar.h"
+#include "ui/shortcuts.h"
 #include <QDir>
 #include <QLineEdit>
 #include <QShortcut>
@@ -69,7 +70,9 @@ void MainWindow::prepareDrawer()
     };
     connect(assistant,&AssistantPanel::closeRequested,this,[this]{showDrawer(nullptr);});
     connect(assistant,&AssistantPanel::editingRequested,this,[this]{ if (view==Preview) switchView(View(active->editMode)); });
-    connect(assistant,&AssistantPanel::applied,this,[this]{ notify(tr("已应用改稿 · Ctrl+Z 撤销")); });
+    connect(assistant,&AssistantPanel::applied,this,[this]{
+        notify(tr("已应用改稿 · %1 撤销").arg(shortcuts::native(QKeySequence::Undo)));
+    });
     connect(graph,&GraphPanel::closeRequested,this,[this]{showDrawer(nullptr);});
     connect(graph,&GraphPanel::expandRequested,this,&MainWindow::expandGraph);
     connect(graph,&GraphPanel::folderRequested,this,[this]{openFolder();});
@@ -164,7 +167,7 @@ void MainWindow::refreshGraph()
     for (const auto &note : std::as_const(notes)) {
         if (!note->dirty() || note->path.isEmpty()) continue;
         for (auto &file : library.files) {
-            if (file.path.compare(note->path,Qt::CaseInsensitive)) continue;
+            if (file.path.compare(note->path,pathCase)) continue;
             file = indexText(file.path,file.relative,note->text());
             break;
         }

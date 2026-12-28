@@ -485,7 +485,11 @@ private slots:
             auto *error=box->findChild<QLabel *>("dialogError");
             QVERIFY(field && error);
             QCOMPARE(field->selectedText(),"writer.notes");
-            for (auto name:{"../outside","NUL","exists"}) {
+            QStringList invalid{"../outside",".","..","exists"};
+#ifdef Q_OS_WIN
+            invalid << "NUL" << "reserved?";
+#endif
+            for (const auto &name : invalid) {
                 field->setText(name);
                 QTest::keyClick(field,Qt::Key_Return);
                 QCOMPARE(QApplication::activeModalWidget(),box);
@@ -502,6 +506,17 @@ private slots:
         QVERIFY(!QFileInfo::exists(original));
         QCOMPARE(contents(taken),"existing");
         QCOMPARE(contents(sandbox.filePath("after.md")),"original");
+#ifndef Q_OS_WIN
+        // DOS device names and punctuation can be legal Unix filenames.
+        next("nameDialog",[](Dialog *box) {
+            auto *field=box->findChild<QLineEdit *>("entryName");
+            QVERIFY(field);
+            field->setText("NUL");
+            QTest::keyClick(field,Qt::Key_Return);
+        });
+        run("rename");
+        QCOMPARE(contents(sandbox.filePath("NUL.md")),"original");
+#endif
     }
 
     void linkPopoverPreservesSelectionOnCancel()

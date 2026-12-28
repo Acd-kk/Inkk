@@ -9,3 +9,6 @@ CMakeUserPresets.json
 .idea/
 node_modules/
 *.log
+.DS_Store
+*.dSYM/
+__pycache__/

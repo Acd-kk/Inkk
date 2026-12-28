@@ -1,6 +1,6 @@
 # Inkk 的运行组件
 
-Inkk 使用 C++20 和 Qt Widgets。此 Windows x64 发行版动态链接 Qt 6.10.1，使用 MinGW 13.1 编译。请将程序、动态库、平台插件及许可文件一并保留。
+Inkk 使用 C++20 和 Qt Widgets。Linux 版本使用发行版提供的 Qt 动态库和平台插件，macOS 应用包由 Qt 部署工具整理运行库。Windows x64 发行版动态链接 Qt 6.10.1，使用 MinGW 13.1 编译。请将程序、动态库、平台插件及许可文件一并保留。
 
 ## Qt 与工具链
 
@@ -10,6 +10,8 @@ Inkk 使用 C++20 和 Qt Widgets。此 Windows x64 发行版动态链接 Qt 6.10
 - Windows 安装版由 [NSIS](https://nsis.sourceforge.io/Download) 3.13 生成，构建时使用的编译器独立于运行时。免安装版可直接解压。
 
 ## 文档预览
+
+Linux 和 macOS 可选用 [Qt PDF](https://doc.qt.io/qt-6/qtpdf-index.html) 逐页渲染文档，构建时可单独关闭。两个平台使用系统 iconv 转换 GB18030 文本。可选的密钥保存功能在 Linux 使用 [libsecret](https://gnome.pages.gitlab.gnome.org/libsecret/)，在 macOS 使用 [Keychain Services](https://developer.apple.com/documentation/security/keychain-services)。
 
 Windows 版本使用系统的 [Windows.Data.Pdf](https://learn.microsoft.com/windows/uwp/api/windows.data.pdf.pdfdocument) 逐页预览 PDF。Office 和 ZIP 预览使用 [zlib](https://zlib.net/) 读取压缩数据。Windows 构建使用工具链附带的 zlib 1.2.13，以下为作者的许可声明。
 

@@ -627,7 +627,7 @@ private slots:
         auto c=editor->textCursor();
         c.setPosition(15,QTextCursor::KeepAnchor);
         editor->setTextCursor(c);
-        QTest::keyClick(editor,Qt::Key_H,Qt::ControlModifier);
+        QTest::keySequence(editor,window->findChild<QAction *>("action.replace")->shortcut());
         for (const auto *id : {"regex","matchCase","inSelection"})
             window->findChild<QToolButton *>(id)->click();
         auto *query=window->findChild<QLineEdit *>("query");
@@ -728,7 +728,7 @@ private slots:
     void replaceAndUndo()
     {
         editor->load(original);
-        QTest::keyClick(editor, Qt::Key_H, Qt::ControlModifier);
+        QTest::keySequence(editor,window->findChild<QAction *>("action.replace")->shortcut());
         auto *query = window->findChild<QLineEdit *>("query");
         auto *replacement = window->findChild<QLineEdit *>("replacement");
         QVERIFY(query && replacement);

@@ -2,8 +2,12 @@
 
 #include <QFile>
 #include <QCoreApplication>
+#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QHash>
+#include <QPalette>
 #include <QRegularExpression>
+#include <QStyleHints>
 
 namespace inkk {
 namespace {
@@ -96,9 +100,23 @@ Theme themeFor(bool dark, int family, const QString &customFile)
     return t;
 }
 
+bool systemUsesDarkTheme()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    const auto scheme=QGuiApplication::styleHints()->colorScheme();
+    if (scheme!=Qt::ColorScheme::Unknown) return scheme==Qt::ColorScheme::Dark;
+#endif
+    return QGuiApplication::palette().color(QPalette::Window).lightness()<128;
+}
+
 QFont interfaceFont(const QString &family, int pixels)
 {
+#ifdef Q_OS_WIN
     return makeFont({"Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", "sans-serif"}, family, pixels);
+#else
+    static const auto system=QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
+    return makeFont({system,"PingFang SC","Noto Sans CJK SC","sans-serif"},family,pixels);
+#endif
 }
 
 QFont WritingStyle::body(int pixels) const
@@ -108,8 +126,14 @@ QFont WritingStyle::body(int pixels) const
 
 QFont WritingStyle::mono(int pixels) const
 {
+#ifdef Q_OS_WIN
     return makeFont({"Cascadia Mono", "Consolas", "Menlo", "Microsoft YaHei UI", "Noto Sans Mono CJK SC", "monospace"},
                     codeFamily, pixels > 0 ? pixels : size - 1);
+#else
+    static const auto fixed=QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+    return makeFont({fixed,"Menlo","Noto Sans Mono CJK SC","PingFang SC","monospace"},
+                    codeFamily,pixels>0 ? pixels : size-1);
+#endif
 }
 
 int WritingStyle::headingSize(int level) const

@@ -54,7 +54,7 @@ Entry indexText(const QString &path, const QString &relative, const QString &tex
 
 int Library::resolve(const QString &from, const QString &reference) const
 {
-    auto ref = QUrl::fromPercentEncoding(reference.toUtf8()).section('#', 0, 0).trimmed();
+    const auto ref=QUrl::fromPercentEncoding(reference.section('#',0,0).toUtf8()).trimmed();
     if (ref.isEmpty() || ref.contains("://")) return -1;
     const auto local = QDir::cleanPath(QFileInfo(from).absoluteDir().filePath(ref));
     int candidate = -1, best = 0;
@@ -62,10 +62,10 @@ int Library::resolve(const QString &from, const QString &reference) const
     for (int i = 0; i < files.size(); ++i) {
         const auto &e = files[i];
         int score = 0;
-        if (e.path.compare(local, Qt::CaseInsensitive) == 0) score = explicitSuffix ? 7 : 5;
-        else if (e.path.compare(local + ".md", Qt::CaseInsensitive) == 0) score = 6;
-        else if (e.relative.compare(ref, Qt::CaseInsensitive) == 0) score = explicitSuffix ? 5 : 3;
-        else if (e.relative.compare(ref + ".md", Qt::CaseInsensitive) == 0) score = 4;
+        if (e.path.compare(local,pathCase)==0) score=explicitSuffix ? 7 : 5;
+        else if (e.path.compare(local+".md",pathCase)==0) score=6;
+        else if (e.relative.compare(ref,pathCase)==0) score=explicitSuffix ? 5 : 3;
+        else if (e.relative.compare(ref+".md",pathCase)==0) score=4;
         else if (e.title.compare(ref, Qt::CaseInsensitive) == 0 ||
                  (isMarkdown(e.path) && QFileInfo(e.path).completeBaseName().compare(ref, Qt::CaseInsensitive) == 0))
             score = isMarkdown(e.path) ? 2 : 1;

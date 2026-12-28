@@ -1,4 +1,5 @@
 #include "app/mainwindow.h"
+#include "app/fileopenevents.h"
 #include "ui/appearance.h"
 #include "export/export.h"
 #include "app/language.h"
@@ -14,9 +15,13 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    inkk::FileOpenEvents fileOpens;
     app.setOrganizationName("Inkk");
     app.setApplicationName("Inkk");
     app.setApplicationVersion(INKK_VERSION);
+#ifdef Q_OS_LINUX
+    app.setDesktopFileName("org.inkk.Inkk");
+#endif
     auto args=app.arguments().mid(1);
     QString language;
     if (args.size()>=2 && args.first()=="--lang") {
@@ -37,7 +42,9 @@ int main(int argc, char *argv[])
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,profile);
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,profile);
     }
+#ifndef Q_OS_MACOS
     app.setWindowIcon(inkk::icon(inkk::Glyph::Logo, Qt::white, 64));
+#endif
     inkk::installInterfaceStyle();
     const QSettings settings;
     app.setFont(inkk::interfaceFont(settings.value("uiFont").toString(),
@@ -70,14 +77,16 @@ int main(int argc, char *argv[])
     if (args.removeAll("--edit")) reading = false;
     const bool preview = args.removeAll("--preview")>0;
     if (preview) reading=true;
+    bool restoreIfEmpty=false;
     if (args.removeAll("--new")) {
         if (app.property("inkkDemo").toBool() || !settings.value("emptyStart",true).toBool())
             window.findChild<QAction *>("action.new")->trigger();
     } else if (args.isEmpty()) {
-        window.resumeSession();
+        restoreIfEmpty=!preview;
         if (preview) window.findChild<QAction *>("action.preview")->trigger();
     }
     else for (const auto &path : args) window.openPath(path, reading);
+    fileOpens.attach(window,restoreIfEmpty);
     window.show();
     return app.exec();
 }

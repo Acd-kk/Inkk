@@ -5,7 +5,6 @@
 
 #include <QButtonGroup>
 #include <QPainterPath>
-#include <QStyleHints>
 #include <QCompleter>
 #include <QGridLayout>
 #include <QApplication>
@@ -24,6 +23,7 @@
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QSystemTrayIcon>
 #include <QTableWidget>
 
 namespace inkk {
@@ -229,6 +229,7 @@ void MainWindow::preferences(int page)
     general->addRow(services);
     section(general,tr("桌面集成"));
     check(general,"tray",tr("关闭窗口时收进系统托盘"));
+    checks["tray"]->setEnabled(QSystemTrayIcon::isSystemTrayAvailable());
 #ifdef Q_OS_WIN
     check(general,"peek",tr("在资源管理器或桌面选中文件，按空格预览"));
     auto *rightClick = new QCheckBox(tr("添加到当前用户的文件夹右键菜单"));
@@ -317,7 +318,13 @@ void MainWindow::preferences(int page)
         keys->setItem(i,0,new QTableWidgetItem(a->text()));
         auto *recorder = new QKeySequenceEdit(a->shortcut());
         recorder->setObjectName("key."+a->property("key").toString());
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         recorder->setMaximumSequenceLength(1);
+#else
+        connect(recorder,&QKeySequenceEdit::keySequenceChanged,recorder,[recorder](const QKeySequence &seq) {
+            if (seq.count()>1) recorder->setKeySequence(QKeySequence(seq[0]));
+        });
+#endif
         recorder->setClearButtonEnabled(true);
         connect(recorder,&QKeySequenceEdit::keySequenceChanged,&box,[&box] { box.setError({}); });
         keys->setCellWidget(i,1,recorder);
@@ -325,7 +332,8 @@ void MainWindow::preferences(int page)
     }
     connect(filter,&QLineEdit::textChanged,&box,[&](QString query){
         for (int i=0;i<commands.size();++i) {
-            const auto name = commands[i]->text()+" "+edits[i]->keySequence().toString();
+            const auto seq=edits[i]->keySequence();
+            const auto name=commands[i]->text()+" "+seq.toString(QKeySequence::NativeText)+" "+seq.toString();
             keys->setRowHidden(i,!name.contains(query,Qt::CaseInsensitive));
         }
     });
@@ -334,8 +342,7 @@ void MainWindow::preferences(int page)
             edits[i]->setKeySequence(QKeySequence(commands[i]->property("default").toString()));
     });
     auto preview=[&]{
-        const bool night=mode->checkedId()==2 ? qApp->styleHints()->colorScheme()==Qt::ColorScheme::Dark
-                                             : mode->checkedId()==1;
+        const bool night=mode->checkedId()==2 ? systemUsesDarkTheme() : mode->checkedId()==1;
         const auto t=themeFor(night,family->checkedId(),custom->text().trimmed());
         applyTheme(&box,t);
         const QList<Glyph> indicators{Glyph::Sun,Glyph::Settings,Glyph::Edit,Glyph::Command};

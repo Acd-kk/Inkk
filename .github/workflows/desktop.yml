@@ -1,0 +1,92 @@
+name: Linux and macOS
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install system Qt and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build zlib1g-dev pkg-config libsecret-1-dev \
+            qt6-base-dev qt6-declarative-dev qt6-svg-dev qt6-pdf-dev qt6-tools-dev \
+            qt6-tools-dev-tools qt6-l10n-tools qt6-image-formats-plugins qt6-wayland \
+            fonts-noto-cjk python3 desktop-file-utils dbus-daemon gnome-keyring xvfb xauth
+      - name: Build, test and package
+        run: |
+          sh scripts/build-unix.sh --package
+          grep -q INKK_PDF_PREVIEW build-linux/build.ninja
+          grep -q INKK_LIBSECRET build-linux/build.ninja
+      - name: Check the package and desktop integration
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          desktop-file-validate /usr/share/applications/org.inkk.Inkk.desktop
+          test -s /usr/share/icons/hicolor/scalable/apps/org.inkk.Inkk.svg
+          xvfb-run -a python3 tests/check_cli.py /usr/bin/Inkk
+          xvfb-run -a build-linux/desktop_test openDocuments defaultShortcuts
+      - name: Test Secret Service in an isolated session
+        run: |
+          export HOME="$(mktemp -d)"
+          export XDG_RUNTIME_DIR="$HOME/run" XDG_DATA_HOME="$HOME/data"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          dbus-run-session -- sh -ec '
+            printf "%s" test-only | gnome-keyring-daemon --unlock --components=secrets
+            QT_QPA_PLATFORM=offscreen INKK_TEST_VAULT=1 timeout 30 build-linux/desktop_test systemCredentials
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Inkk-Ubuntu-24.04
+          path: dist/*.deb
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@48d3ad6db93f3627c8ee7a0454bc6f3744f7e730 # v4.3.1
+        with:
+          version: '6.8.3'
+          arch: clang_64
+          modules: 'qtpdf qtimageformats'
+      - name: Build, test under Cocoa and package
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          sh scripts/build-unix.sh --package '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
+          grep -q INKK_PDF_PREVIEW build-macos/build.ninja
+      - name: Exercise Keychain on the disposable runner
+        run: INKK_TEST_VAULT=1 ctest --test-dir build-macos -R '^desktop$' --timeout 60 --output-on-failure
+      - name: Test the mounted application without the build environment
+        run: |
+          volume="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$volume" dist/*.dmg
+          trap 'hdiutil detach "$volume"' EXIT
+          contents="$volume/Inkk.app/Contents"
+          plutil -lint "$contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")" = org.inkk.Inkk
+          test -s "$contents/Resources/Inkk.icns"
+          test -s "$contents/PlugIns/platforms/libqcocoa.dylib"
+          test -d "$contents/Frameworks/QtPdf.framework"
+          lipo "$contents/MacOS/Inkk" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict --verbose=2 "$volume/Inkk.app"
+          unset QT_PLUGIN_PATH QML2_IMPORT_PATH DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH
+          python3 tests/check_cli.py "$contents/MacOS/Inkk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Inkk-macOS
+          path: dist/*.dmg
+          if-no-files-found: error

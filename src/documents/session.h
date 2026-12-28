@@ -44,6 +44,13 @@ struct Note
 };
 
 QString fileIdentity(const QString &path);
+// Compare paths already normalized by the workspace index without a disk
+// lookup per node. Unix volumes may contain both Note.md and note.md.
+#ifdef Q_OS_WIN
+inline constexpr auto pathCase=Qt::CaseInsensitive;
+#else
+inline constexpr auto pathCase=Qt::CaseSensitive;
+#endif
 bool isMarkdown(const QString &path);
 QString textLanguage(const QString &path);
 

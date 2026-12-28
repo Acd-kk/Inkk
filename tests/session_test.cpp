@@ -126,6 +126,48 @@ private slots:
         QCOMPARE(scanFolder(folder.path(),true).files.size(),paths.size()+2);
     }
 
+    void pathResolution()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto write=[&](const QString &name,const QString &body) {
+            TextFile file{body};
+            QString error;
+            QVERIFY2(writeFile(folder.filePath(name),file,error),qPrintable(error));
+        };
+        write("Foo.md","# Upper");
+        write("part #1.md","# One");
+        write("start.md","[chapter](part%20%231.md#one) [upper](Foo.md)");
+        const auto start=folder.filePath("start.md");
+        const auto upper=folder.filePath("Foo.md"), lower=folder.filePath("foo.md");
+        const bool distinct=!QFileInfo::exists(lower);
+        if (distinct) {
+            write("foo.md","# Lower");
+            QVERIFY(fileIdentity(upper)!=fileIdentity(lower));
+        }
+        const auto library=scanFolder(folder.path(),false);
+        const auto chapter=library.resolve(start,"part%20%231.md#one");
+        QVERIFY(chapter>=0);
+        QCOMPARE(library.files.at(chapter).title,"One");
+        const int a=library.resolve(start,"Foo.md");
+        QVERIFY(a>=0);
+        QCOMPARE(library.files.at(a).title,"Upper");
+        if (distinct) {
+            const int b=library.resolve(start,"foo.md");
+            QVERIFY(b>=0 && b!=a);
+            QCOMPARE(library.files.at(b).title,"Lower");
+        }
+        const auto graph=linksFor(library,upper,{},false,false);
+        QCOMPARE(graph.edges.size(),2);
+        int selected=0;
+        for (const auto &v : graph.vertices) {
+            if (v.selected) ++selected;
+            if (v.label=="Upper") { QVERIFY(v.selected); QCOMPARE(v.degree,1); }
+            if (v.label=="Lower") QCOMPARE(v.degree,0);
+        }
+        QCOMPARE(selected,1);
+    }
+
     void incrementalFileIndex()
     {
         QTemporaryDir folder;

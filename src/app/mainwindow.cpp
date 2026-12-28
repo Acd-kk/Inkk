@@ -95,11 +95,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     });
     connect(desktop,&Desktop::previewRequested,this,[this](const QString &name){ desktop->showPreview(name,style); });
     connect(desktop,&Desktop::newRequested,this,[this]{ newDocument(); });
-    connect(desktop,&Desktop::exitRequested,this,[this] {
-        quitting = true;
-        if (!close()) quitting = false;
-        else qApp->quit();
+    connect(desktop,&Desktop::exitRequested,this,&MainWindow::quitApplication);
+#ifdef Q_OS_MACOS
+    connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {
+        if (state==Qt::ApplicationActive && isHidden() && desktop->canHide()) desktop->showWindow();
     });
+#endif
     outline->setItemDelegate(new OutlineItem(outline));
     if (!restoreGeometry(settings.value("geometry").toByteArray())) {
         const auto area = screen()->availableGeometry();
@@ -169,7 +170,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         syncScroll(true);
         updateProgress();
     });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     connect(qApp->styleHints(),&QStyleHints::colorSchemeChanged,this,[this] {
+#else
+    connect(qApp,&QGuiApplication::paletteChanged,this,[this] {
+#endif
         if (settings.value("followSystem").toBool()) updateAppearance();
     });
     recoveries = journal.available();
@@ -181,7 +186,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 void MainWindow::updateAppearance()
 {
     dark = settings.value("followSystem").toBool()
-        ? qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark
+        ? systemUsesDarkTheme()
         : settings.value("dark",false).toBool();
     style.colors = themeFor(dark,settings.value("family",DefaultFamily).toInt(),settings.value("themeFile").toString());
 #ifdef Q_OS_WIN
@@ -248,8 +253,16 @@ void MainWindow::notify(const QString &text)
 void MainWindow::updateTitle()
 {
     if (!active) return;
+#ifdef Q_OS_MACOS
+    setWindowFilePath(active->path);
+    const auto name=active->title()+"[*]";
+#else
     const auto name = active->title() + (active->dirty() ? "  •" : "");
+#endif
     setWindowTitle(name+(qApp->property("inkkDemo").toBool() ? "  –  Inkk · Demo" : "  –  Inkk"));
+#ifdef Q_OS_MACOS
+    setWindowModified(active->dirty());
+#endif
     if (!notification.isActive()) {
         stateLabel->setText(active->conflict ? tr("磁盘文件有变化") : active->dirty() ? tr("未保存")
             : active->guide >= 0 ? tr("示例文稿") : active->path.isEmpty() ? tr("新文稿")

@@ -156,7 +156,7 @@ int main(int argc,char **argv)
         qWarning()<<language<<"UI size mismatch"<<w.font().pixelSize()<<w.findChild<QToolButton *>("filesSection")->font().pixelSize();
         return 10;
     }
-#ifdef Q_OS_WIN
+#ifdef INKK_PDF_PREVIEW
     const auto schedule=sandbox.filePath("test.pdf");
     if (!samples::pdf(schedule) || !w.openPath(schedule)) return 14;
     auto *preview=w.findChild<MarkdownPreview *>();

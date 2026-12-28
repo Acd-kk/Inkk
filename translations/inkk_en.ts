@@ -4,6 +4,10 @@
 <context>
     <name>QObject</name>
     <message>
+        <source>请选择普通文件。</source>
+        <translation>Choose a regular file.</translation>
+    </message>
+    <message>
         <source>请使用 HTTPS 地址。仅本机服务可使用 HTTP。地址不能含账号、参数或片段。</source>
         <translation>Use HTTPS. HTTP is allowed only for local services. Remove credentials, queries and fragments from the URL.</translation>
     </message>
@@ -526,8 +530,8 @@ int main() {
         <translation>API key</translation>
     </message>
     <message>
-        <source>使用 Windows 凭据管理器保存密钥</source>
-        <translation>Save the key in Windows Credential Manager</translation>
+        <source>将密钥保存到系统凭据库</source>
+        <translation>Save the key in the system credential store</translation>
     </message>
     <message>
         <source>仅在点击发送时连接。改动服务地址会清空密钥输入框。未勾选保存时，密钥只在本次运行中使用。</source>
@@ -554,12 +558,12 @@ int main() {
         <translation>Remove</translation>
     </message>
     <message>
-        <source>请检查 Windows 凭据管理器。</source>
-        <translation>Check Windows Credential Manager.</translation>
+        <source>请检查系统凭据存储。</source>
+        <translation>Check the system credential store.</translation>
     </message>
     <message>
-        <source>无法写入凭据管理器，请尝试仅在本次使用。</source>
-        <translation>Could not write to Credential Manager. Try using the key for this session only.</translation>
+        <source>无法更新密钥，请检查系统凭据库是否可用。</source>
+        <translation>Could not update the key. Check that the system credential store is available.</translation>
     </message>
     <message>
         <source>改稿时附加这份规范。文件或模型变化后需重新勾选，可在发送前预览。</source>
@@ -682,8 +686,8 @@ int main() {
         <translation>Send</translation>
     </message>
     <message>
-        <source>发送 · Ctrl+Enter</source>
-        <translation>Send · Ctrl+Enter</translation>
+        <source>发送 · %1</source>
+        <translation>Send · %1</translation>
     </message>
     <message>
         <source>全选修改</source>
@@ -998,6 +1002,34 @@ Original selection
 </context>
 <context>
     <name>inkk::MainWindow</name>
+    <message>
+        <source>编辑</source>
+        <translation>Edit</translation>
+    </message>
+    <message>
+        <source>撤销</source>
+        <translation>Undo</translation>
+    </message>
+    <message>
+        <source>重做</source>
+        <translation>Redo</translation>
+    </message>
+    <message>
+        <source>剪切</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>粘贴</source>
+        <translation>Paste</translation>
+    </message>
+    <message>
+        <source>全选</source>
+        <translation>Select All</translation>
+    </message>
     <message>
         <source>新建文档</source>
         <translation>New document</translation>
@@ -1355,8 +1387,8 @@ Original selection
         <translation>Fix Mermaid syntax, preserving all nodes, links and text. Return only diagram source.</translation>
     </message>
     <message>
-        <source>已应用改稿 · Ctrl+Z 撤销</source>
-        <translation>Changes applied · Ctrl+Z to undo</translation>
+        <source>已应用改稿 · %1 撤销</source>
+        <translation>Changes applied · %1 to undo</translation>
     </message>
     <message>
         <source>界面字号 %1 px</source>
@@ -1487,8 +1519,8 @@ Original selection
         <translation>Reload failed</translation>
     </message>
     <message>
-        <source>已重新载入，按 Ctrl+Z 可撤销</source>
-        <translation>Reloaded · Ctrl+Z to undo</translation>
+        <source>已重新载入，按 %1 可撤销</source>
+        <translation>Reloaded · %1 to undo</translation>
     </message>
     <message>
         <source>磁盘文件有变化，已暂停自动保存。</source>
@@ -1881,8 +1913,8 @@ Original selection
         <translation>Quick preview</translation>
     </message>
     <message>
-        <source>名称不能包含路径分隔符、保留字符或末尾的句点。</source>
-        <translation>Use a valid name without path separators, reserved characters or a trailing period.</translation>
+        <source>名称不可用，请检查路径分隔符和保留字符。</source>
+        <translation>Check the name for path separators or reserved characters.</translation>
     </message>
     <message>
         <source>在这里新建文档</source>
@@ -2341,8 +2373,8 @@ Original selection
         <translation>Prefix the host with the bucket name (virtual hosting)</translation>
     </message>
     <message>
-        <source>将密钥保存在 Windows 凭据管理器</source>
-        <translation>Store secret in Windows Credential Manager</translation>
+        <source>将密钥保存到系统凭据库</source>
+        <translation>Save the key in the system credential store</translation>
     </message>
     <message>
         <source>仅「上传图片并插入链接」会发送图片。粘贴和拖入仍在本地处理。访问地址填写已经指向存储桶的 HTTPS 网址，Inkk 不会更改公开权限。</source>
@@ -2365,12 +2397,12 @@ Original selection
         <translation>Remove</translation>
     </message>
     <message>
-        <source>无法在凭据管理器中保存密钥。</source>
-        <translation>Could not save the key in Credential Manager.</translation>
+        <source>无法更新密钥，请检查系统凭据库是否可用。</source>
+        <translation>Could not update the key. Check that the system credential store is available.</translation>
     </message>
     <message>
-        <source>请检查 Windows 凭据管理器。</source>
-        <translation>Check Windows Credential Manager.</translation>
+        <source>请检查系统凭据存储。</source>
+        <translation>Check the system credential store.</translation>
     </message>
     <message>
         <source>选择将上传到 %1 的图片</source>
@@ -2513,12 +2545,12 @@ Original selection
         <translation>Close</translation>
     </message>
     <message>
-        <source>撤销	Ctrl+Z</source>
-        <translation>Undo	Ctrl+Z</translation>
+        <source>撤销	%1</source>
+        <translation>Undo	%1</translation>
     </message>
     <message>
-        <source>重做	Ctrl+Y</source>
-        <translation>Redo	Ctrl+Y</translation>
+        <source>重做	%1</source>
+        <translation>Redo	%1</translation>
     </message>
     <message>
         <source>上一页</source>
@@ -2584,12 +2616,12 @@ Original selection
         <translation>Duplicate</translation>
     </message>
     <message>
-        <source>向上移动	Alt+↑</source>
-        <translation>Move up	Alt+↑</translation>
+        <source>向上移动	%1</source>
+        <translation>Move up	%1</translation>
     </message>
     <message>
-        <source>向下移动	Alt+↓</source>
-        <translation>Move down	Alt+↓</translation>
+        <source>向下移动	%1</source>
+        <translation>Move down	%1</translation>
     </message>
     <message>
         <source>删除块</source>
@@ -2664,8 +2696,8 @@ Original selection
         <translation>Align right</translation>
     </message>
     <message>
-        <source>拖动行列标题可排序，拖动边界调整大小。Ctrl 或 Shift 可多选。</source>
-        <translation>Drag headers to reorder and borders to resize. Hold Ctrl or Shift to select multiple cells.</translation>
+        <source>拖动行列标题可排序，拖动边界调整大小。%1 或 Shift 可多选。</source>
+        <translation>Drag headers to reorder and borders to resize. Hold %1 or Shift to select multiple cells.</translation>
     </message>
     <message>
         <source>复制 Markdown</source>

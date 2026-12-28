@@ -101,7 +101,7 @@ private slots:
             QVERIFY2(result.ok(),qPrintable(result.error));
             checkRules(QImage(path),scale);
         }
-#ifdef Q_OS_WIN
+#ifdef INKK_PDF_PREVIEW
         if (pixels==18) {
             const auto path=temp.filePath("rule.pdf");
             const auto result=exportFile(path,source,{},style);

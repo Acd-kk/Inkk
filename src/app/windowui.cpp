@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "ui/appearance.h"
+#include "ui/shortcuts.h"
 #include "documents/guides.h"
 #include "workspace/graph.h"
 #include "markdown/markdowncommands.h"
@@ -651,8 +652,8 @@ QWidget *MainWindow::buildTools()
     auto *bar = panel("toolbar");
     bar->setFixedHeight(42);
     auto *tools = row(bar, 8, 1);
-    auto *undo = toolButton(Glyph::Undo, tr("撤销\tCtrl+Z"));
-    auto *redo = toolButton(Glyph::Redo, tr("重做\tCtrl+Y"));
+    auto *undo = toolButton(Glyph::Undo, tr("撤销\t%1").arg(shortcuts::native(QKeySequence::Undo)));
+    auto *redo = toolButton(Glyph::Redo, tr("重做\t%1").arg(shortcuts::native(QKeySequence::Redo)));
     tools->addWidget(undo);
     tools->addWidget(redo);
     undo->setEnabled(false);

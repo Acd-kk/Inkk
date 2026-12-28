@@ -53,9 +53,11 @@ bool MainWindow::configureHost()
     auto *virtualHost = new QCheckBox(tr("将桶名称放在主机名前（虚拟主机式）"));
     virtualHost->setChecked(saved.virtualHost);
     form->addRow(virtualHost);
-    auto *persist = new QCheckBox(tr("将密钥保存在 Windows 凭据管理器"));
-    persist->setChecked(vault::persistent() && settings.value("uploads/remember",false).toBool());
-    persist->setVisible(vault::persistent());
+    auto *persist = new QCheckBox(tr("将密钥保存到系统凭据库"));
+    const vault::PreviousKey previous{saved.account(),settings.value("uploads/remember").toBool()};
+    const bool canRemember=vault::persistent();
+    persist->setChecked(canRemember && previous.remembered);
+    persist->setVisible(canRemember);
     form->addRow(persist);
     auto update = [&] {
         const int which=vendor->currentIndex();
@@ -97,11 +99,10 @@ bool MainWindow::configureHost()
             prefix->text().trimmed(),domain->text().trimmed(),virtualHost->isChecked()};
         const auto error = c.validate();
         if (!error.isEmpty()) {box.setError(error);return;}
-        if (!vault::write("uploads",c.account(),c.secret,persist->isChecked())) {
-            box.setError(tr("无法在凭据管理器中保存密钥。"));
+        if (!vault::write("uploads",c.account(),c.secret,persist->isChecked(),previous)) {
+            box.setError(tr("无法更新密钥，请检查系统凭据库是否可用。"));
             return;
         }
-        if (!saved.key.isEmpty() && saved.account()!=c.account()) vault::write("uploads",saved.account(),{},false);
         settings.setValue("uploads/vendor",int(c.vendor));
         settings.setValue("uploads/endpoint",c.endpoint);
         settings.setValue("uploads/bucket",c.bucket);
@@ -116,8 +117,8 @@ bool MainWindow::configureHost()
     connect(clear,&QPushButton::clicked,&box,[&] {
         if (!Dialog::confirm(&box,tr("清空图床配置？"),
                 tr("将移除本机保存的图床设置和密钥，已上传的图片不受影响。"),tr("清空"))) return;
-        if (!saved.key.isEmpty() && !vault::write("uploads",saved.account(),{},false)) {
-            box.setError(tr("请检查 Windows 凭据管理器。"));
+        if (!saved.key.isEmpty() && !vault::write("uploads",saved.account(),{},false,previous)) {
+            box.setError(tr("请检查系统凭据存储。"));
             return;
         }
         settings.remove("uploads");

@@ -4,6 +4,10 @@
 <context>
     <name>QObject</name>
     <message>
+        <source>请选择普通文件。</source>
+        <translation>請選擇一般檔案。</translation>
+    </message>
+    <message>
         <source>请使用 HTTPS 地址。仅本机服务可使用 HTTP。地址不能含账号、参数或片段。</source>
         <translation>請使用 HTTPS 網址。僅本機服務可使用 HTTP。地址不能含帳號、參數或片段。</translation>
     </message>
@@ -526,8 +530,8 @@ int main() {
         <translation>API 金鑰</translation>
     </message>
     <message>
-        <source>使用 Windows 凭据管理器保存密钥</source>
-        <translation>使用 Windows 認證管理員儲存金鑰</translation>
+        <source>将密钥保存到系统凭据库</source>
+        <translation>將金鑰儲存到系統認證庫</translation>
     </message>
     <message>
         <source>仅在点击发送时连接。改动服务地址会清空密钥输入框。未勾选保存时，密钥只在本次运行中使用。</source>
@@ -554,12 +558,12 @@ int main() {
         <translation>移除</translation>
     </message>
     <message>
-        <source>请检查 Windows 凭据管理器。</source>
-        <translation>請檢查 Windows 認證管理員。</translation>
+        <source>请检查系统凭据存储。</source>
+        <translation>請檢查 系統認證管理員。</translation>
     </message>
     <message>
-        <source>无法写入凭据管理器，请尝试仅在本次使用。</source>
-        <translation>無法寫入認證管理員，請嘗試僅在本次使用。</translation>
+        <source>无法更新密钥，请检查系统凭据库是否可用。</source>
+        <translation>無法更新金鑰，請確認系統認證庫是否可用。</translation>
     </message>
     <message>
         <source>改稿时附加这份规范。文件或模型变化后需重新勾选，可在发送前预览。</source>
@@ -682,8 +686,8 @@ int main() {
         <translation>傳送</translation>
     </message>
     <message>
-        <source>发送 · Ctrl+Enter</source>
-        <translation>傳送 · Ctrl+Enter</translation>
+        <source>发送 · %1</source>
+        <translation>傳送 · %1</translation>
     </message>
     <message>
         <source>全选修改</source>
@@ -998,6 +1002,34 @@ int main() {
 </context>
 <context>
     <name>inkk::MainWindow</name>
+    <message>
+        <source>编辑</source>
+        <translation>編輯</translation>
+    </message>
+    <message>
+        <source>撤销</source>
+        <translation>復原</translation>
+    </message>
+    <message>
+        <source>重做</source>
+        <translation>重做</translation>
+    </message>
+    <message>
+        <source>剪切</source>
+        <translation>剪下</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>拷貝</translation>
+    </message>
+    <message>
+        <source>粘贴</source>
+        <translation>貼上</translation>
+    </message>
+    <message>
+        <source>全选</source>
+        <translation>全選</translation>
+    </message>
     <message>
         <source>新建文档</source>
         <translation>新增文件</translation>
@@ -1355,8 +1387,8 @@ int main() {
         <translation>修復 Mermaid 語法，保留所有節點、關係和文字，僅返回圖表原始碼。</translation>
     </message>
     <message>
-        <source>已应用改稿 · Ctrl+Z 撤销</source>
-        <translation>已應用改稿 · Ctrl+Z 復原</translation>
+        <source>已应用改稿 · %1 撤销</source>
+        <translation>已應用改稿 · %1 復原</translation>
     </message>
     <message>
         <source>界面字号 %1 px</source>
@@ -1487,8 +1519,8 @@ int main() {
         <translation>重新載入失敗</translation>
     </message>
     <message>
-        <source>已重新载入，按 Ctrl+Z 可撤销</source>
-        <translation>已重新載入，按 Ctrl+Z 可復原</translation>
+        <source>已重新载入，按 %1 可撤销</source>
+        <translation>已重新載入，按 %1 可復原</translation>
     </message>
     <message>
         <source>磁盘文件有变化，已暂停自动保存。</source>
@@ -1881,8 +1913,8 @@ int main() {
         <translation>快速預覽</translation>
     </message>
     <message>
-        <source>名称不能包含路径分隔符、保留字符或末尾的句点。</source>
-        <translation>名稱不能包含路徑分隔符號、保留字元或結尾的句點。</translation>
+        <source>名称不可用，请检查路径分隔符和保留字符。</source>
+        <translation>請檢查名稱中是否包含路徑分隔符號或保留字元。</translation>
     </message>
     <message>
         <source>在这里新建文档</source>
@@ -2341,8 +2373,8 @@ int main() {
         <translation>將桶名稱放在主機名前（虛擬主機式）</translation>
     </message>
     <message>
-        <source>将密钥保存在 Windows 凭据管理器</source>
-        <translation>將金鑰儲存在 Windows 認證管理員</translation>
+        <source>将密钥保存到系统凭据库</source>
+        <translation>將金鑰儲存到系統認證庫</translation>
     </message>
     <message>
         <source>仅「上传图片并插入链接」会发送图片。粘贴和拖入仍在本地处理。访问地址填写已经指向存储桶的 HTTPS 网址，Inkk 不会更改公开权限。</source>
@@ -2365,12 +2397,12 @@ int main() {
         <translation>清除</translation>
     </message>
     <message>
-        <source>无法在凭据管理器中保存密钥。</source>
-        <translation>無法在認證管理員中儲存金鑰。</translation>
+        <source>无法更新密钥，请检查系统凭据库是否可用。</source>
+        <translation>無法更新金鑰，請確認系統認證庫是否可用。</translation>
     </message>
     <message>
-        <source>请检查 Windows 凭据管理器。</source>
-        <translation>請檢查 Windows 認證管理員。</translation>
+        <source>请检查系统凭据存储。</source>
+        <translation>請檢查 系統認證管理員。</translation>
     </message>
     <message>
         <source>选择将上传到 %1 的图片</source>
@@ -2513,12 +2545,12 @@ int main() {
         <translation>關閉</translation>
     </message>
     <message>
-        <source>撤销	Ctrl+Z</source>
-        <translation>復原	Ctrl+Z</translation>
+        <source>撤销	%1</source>
+        <translation>復原	%1</translation>
     </message>
     <message>
-        <source>重做	Ctrl+Y</source>
-        <translation>重做	Ctrl+Y</translation>
+        <source>重做	%1</source>
+        <translation>重做	%1</translation>
     </message>
     <message>
         <source>上一页</source>
@@ -2584,12 +2616,12 @@ int main() {
         <translation>建立副本</translation>
     </message>
     <message>
-        <source>向上移动	Alt+↑</source>
-        <translation>向上移動	Alt+↑</translation>
+        <source>向上移动	%1</source>
+        <translation>向上移動	%1</translation>
     </message>
     <message>
-        <source>向下移动	Alt+↓</source>
-        <translation>向下移動	Alt+↓</translation>
+        <source>向下移动	%1</source>
+        <translation>向下移動	%1</translation>
     </message>
     <message>
         <source>删除块</source>
@@ -2664,8 +2696,8 @@ int main() {
         <translation>右對齊</translation>
     </message>
     <message>
-        <source>拖动行列标题可排序，拖动边界调整大小。Ctrl 或 Shift 可多选。</source>
-        <translation>拖動行列標題可排序，拖動邊界調整大小。Ctrl 或 Shift 可多選。</translation>
+        <source>拖动行列标题可排序，拖动边界调整大小。%1 或 Shift 可多选。</source>
+        <translation>拖動行列標題可排序，拖動邊界調整大小。%1 或 Shift 可多選。</translation>
     </message>
     <message>
         <source>复制 Markdown</source>

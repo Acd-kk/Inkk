@@ -13,6 +13,10 @@
 #include <limits>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#else
+#include <QScopeGuard>
+#include <cerrno>
+#include <iconv.h>
 #endif
 
 namespace inkk {
@@ -69,6 +73,40 @@ QByteArray toChinese(const QString &text)
     if (WideCharToMultiByte(chinese,0,data,int(text.size()),bytes.data(),n,nullptr,nullptr)!=n) return {};
     return bytes;
 }
+#else
+// Use the system codec even when Qt was built without ICU. Both encodings
+// are stateless. Reject invalid, incomplete and non-reversible conversions.
+QByteArray convert(QByteArrayView input,const char *to,const char *from)
+{
+    if (input.isEmpty()) return {};
+    const auto codec=iconv_open(to,from);
+    if (codec==iconv_t(-1)) return {};
+    const auto close=qScopeGuard([codec]{ iconv_close(codec); });
+    char *source=const_cast<char *>(input.data());
+    size_t remaining=size_t(input.size());
+    QByteArray result;
+    result.reserve(input.size());
+    while (remaining) {
+        char buffer[16384];
+        char *out=buffer;
+        size_t available=sizeof(buffer);
+        const auto status=iconv(codec,&source,&remaining,&out,&available);
+        if (status!=0 && (status!=size_t(-1) || errno!=E2BIG || out==buffer)) return {};
+        result.append(buffer,out-buffer);
+    }
+    return result;
+}
+
+QString fromChinese(QByteArrayView bytes)
+{
+    return QString::fromUtf8(convert(bytes,"UTF-8","GB18030"));
+}
+
+QByteArray toChinese(const QString &text)
+{
+    return convert(text.toUtf8(),"GB18030","UTF-8");
+}
+#endif
 
 bool decodeChinese(const QByteArray &bytes,bool complete,QString &text)
 {
@@ -100,7 +138,6 @@ bool decodeChinese(const QByteArray &bytes,bool complete,QString &text)
     }
     return false;
 }
-#endif
 
 bool decodeText(const QByteArray &bytes, bool complete, QString &text,TextEncoding *detected=nullptr)
 {
@@ -115,12 +152,10 @@ bool decodeText(const QByteArray &bytes, bool complete, QString &text,TextEncodi
                                                       : QStringDecoder::Flag::Default);
     text = decoder(bytes);
     if (decoder.hasError()) {
-#ifdef Q_OS_WIN
         if (encoding==TextEncoding::Utf8 && decodeChinese(bytes,complete,text)) {
             if (detected) *detected=TextEncoding::Gb18030;
             return true;
         }
-#endif
         return false;
     }
     if (encoding == TextEncoding::Utf8) return true;
@@ -222,6 +257,13 @@ QString encodingName(const TextFile &file)
 bool readFile(const QString &path, TextFile &out, QString &error)
 {
     error.clear();
+    // Opening a FIFO can block the GUI indefinitely. Desktop file managers
+    // and command-line arguments are not limited to regular files.
+    const QFileInfo info(path);
+    if (info.exists() && !info.isFile()) {
+        error=QObject::tr("请选择普通文件。");
+        return false;
+    }
     QFile source(path);
     if (!source.open(QIODevice::ReadOnly)) {
         error = QObject::tr("无法打开文件「%1」\n%2").arg(path, source.errorString());
@@ -261,6 +303,11 @@ bool readFile(const QString &path, TextFile &out, QString &error)
 bool writeFile(const QString &path, TextFile &file, QString &error)
 {
     error.clear();
+    const QFileInfo info(path);
+    if (info.exists() && !info.isFile()) {
+        error=QObject::tr("请选择普通文件。");
+        return false;
+    }
     QList<LineEnding> breaks;
     const auto text = withLineEndings(file, breaks);
     if (!text.isValidUtf16() || containsBinaryControls(text.toUtf8())) {
@@ -270,11 +317,8 @@ bool writeFile(const QString &path, TextFile &file, QString &error)
 
     QByteArray bytes;
     if (file.encoding==TextEncoding::Gb18030) {
-#ifdef Q_OS_WIN
         bytes=toChinese(text);
-        if (fromChinese(bytes)!=text)
-#endif
-        {
+        if (fromChinese(bytes)!=text) {
             error=QObject::tr("无法用原编码完整保存此文档。");
             return false;
         }
@@ -299,6 +343,7 @@ bool writeFile(const QString &path, TextFile &file, QString &error)
 
 bool changedOnDisk(const QString &path, const QByteArray &digest)
 {
+    if (!QFileInfo(path).isFile()) return true;
     QFile source(path);
     QCryptographicHash hash(hashAlgorithm);
     return !source.open(QIODevice::ReadOnly) || !hash.addData(&source)

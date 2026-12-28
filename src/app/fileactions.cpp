@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "documents/guides.h"
 #include "ui/appearance.h"
+#include "ui/shortcuts.h"
 #include "integrations/desktop.h"
 #include "editor/markdowneditor.h"
 #include "preview/markdownpreview.h"
@@ -126,6 +127,12 @@ void MainWindow::openGuide(int index)
     note.file.text = guides()[index].body;
     note.guide = index;
     addNote(std::move(note));
+}
+
+void MainWindow::openExternalFile(const QString &path)
+{
+    desktop->showWindow();
+    openPath(path,settings.value("readExternal",false).toBool());
 }
 
 bool MainWindow::openPath(const QString &path, bool reading)
@@ -488,7 +495,11 @@ bool MainWindow::save(bool saveAs, bool automatic)
                 const auto headings = editor->headings();
                 if (!headings.isEmpty() && n->guide < 0) {
                     auto title = headings.first().text.left(80).trimmed();
+#ifdef Q_OS_WIN
                     title.remove(QRegularExpression(R"re([\\/:*?"<>|\x00-\x1f])re"));
+#else
+                    title.remove(QRegularExpression(R"([/\x00-\x1f])"));
+#endif
                     if (!title.isEmpty()) name = title + ".md";
                 }
                 const auto folder = n->home.isEmpty()
@@ -638,7 +649,7 @@ void MainWindow::reloadFromDisk()
     updateNotice();
     updateTitle();
     workspace.fileChanged(active->path);
-    notify(tr("已重新载入，按 Ctrl+Z 可撤销"));
+    notify(tr("已重新载入，按 %1 可撤销").arg(shortcuts::native(QKeySequence::Undo)));
 }
 
 void MainWindow::updateNotice()
@@ -709,6 +720,14 @@ void MainWindow::recoverDrafts()
     }
     recoveries = journal.available();
     updateNotice();
+}
+
+void MainWindow::quitApplication()
+{
+    if (quitting) return;
+    quitting=true;
+    if (!close()) quitting=false;
+    else qApp->quit();
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)

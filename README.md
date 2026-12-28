@@ -7,7 +7,11 @@
 
 ## 先写一篇
 
-在 Windows x64 上运行 `dist\Inkk\Inkk.exe`。也可以完整解压 `dist\Inkk-Windows-x64.zip`，或使用当前用户安装包 `dist\Inkk-Setup-x64.exe`。免安装版需要保留同目录的 Qt 动态库和插件。
+- **Linux**　安装与发行版匹配的 `.deb` 后，在应用菜单中打开 Inkk，或运行 `Inkk "我的笔记.md"`。支持 X11 和 Wayland。
+- **macOS**　从本机构建的磁盘映像中将 `Inkk.app` 拖到「应用程序」。可在访达中用 Inkk 打开文稿和工作区文件夹。构建步骤见下文。
+- **Windows x64**　运行 `dist\Inkk\Inkk.exe`，完整解压 `dist\Inkk-Windows-x64.zip`，或使用当前用户安装包 `dist\Inkk-Setup-x64.exe`。免安装版需要保留同目录的 Qt 动态库和插件。
+
+文中的快捷键按 Windows 和 Linux 标注。macOS 通常将 `Ctrl` 换为 `Command`，将 `Alt` 换为 `Option`。替换用 `⌥⌘F`，后退和前进用 `⌘[` 和 `⌘]`，切换标签仍用 `Control+Tab` 和 `Control+Shift+Tab`。
 
 1. 打开 Inkk 就能输入。在写作视图的空行键入 `/`，预览并插入内容块。按 `Ctrl+N` 另开一篇。
 2. 选中文字使用浮动工具栏，或直接输入 Markdown。按 `Ctrl+S` 保存到自己的目录。
@@ -28,7 +32,7 @@
 
 [项目文件树与代码高亮](docs/text-files.png) · [纯文本编辑](docs/plain-text.png)
 
-单击 DOCX、XLSX、PPTX、OpenDocument、常见图片、ZIP 或 PDF 可在标签页里只读预览。Office 文档按窗口宽度重新排版，ZIP 显示文件清单。Windows 上可逐页查看 PDF。其他二进制文件显示文件信息，可直接打开所在文件夹。
+单击 DOCX、XLSX、PPTX、OpenDocument、常见图片、ZIP 或 PDF 可在标签页里只读预览。Office 文档按窗口宽度重新排版，ZIP 显示文件清单。Windows 使用系统 PDF 渲染器，Linux 和 macOS 使用可选的 Qt PDF。其他二进制文件显示文件信息，可直接打开所在文件夹。
 
 [Word 表格与公式](docs/word-preview.png) · [PDF 翻页](docs/pdf-preview.png) · [图片预览](docs/picture-preview.png)
 
@@ -82,7 +86,42 @@
 
 ## 从源码构建
 
-需要 CMake 3.21 或更高版本、C++20 编译器、Qt 6.5 或更高版本和 zlib。Qt 模块包括 Widgets、Svg、Qml、Network、Concurrent、PrintSupport、Xml、LinguistTools，运行测试另需 Test。可选安装 Python 3 以运行 DOCX 文件结构检查，仅使用标准库。实测环境为 Windows 11 x64、Qt 6.10.1、MinGW 13.1 和 Ninja。此 MinGW 套件已附带 zlib，使用独立安装时可指定 `ZLIB_ROOT`。
+需要 CMake 3.21+、Ninja、C++20 编译器和 zlib。Linux 支持 Qt 6.4+，macOS 和 Windows 需要 Qt 6.5+。Qt 模块包括 Widgets、Svg、Qml、Network、Concurrent、PrintSupport、Xml、LinguistTools，运行测试另需 Test。安装 Python 3 后还会检查 DOCX 文件结构和命令行导出，仅使用标准库。
+
+### Linux
+
+以下命令适用于 Ubuntu 24.04 和 Debian 13。在目标发行版上构建，安装包会按本机的 Qt 和系统库生成依赖。
+
+```sh
+sudo apt update
+sudo apt install build-essential cmake ninja-build zlib1g-dev pkg-config libsecret-1-dev \
+  qt6-base-dev qt6-declarative-dev qt6-svg-dev qt6-tools-dev qt6-tools-dev-tools \
+  qt6-l10n-tools qt6-pdf-dev qt6-wayland qt6-image-formats-plugins fonts-noto-cjk python3
+sh scripts/build-unix.sh --package
+sudo apt install ./dist/inkk_*.deb
+Inkk --demo
+```
+
+只编译和运行测试时，省略 `--package`，直接运行 `./build-linux/Inkk`。也可以执行 `cmake --install build-linux --prefix "$HOME/.local"` 安装到个人目录。桌面入口使用 `Inkk %F`，请确保桌面会话的 `PATH` 包含 `$HOME/.local/bin`。其他发行版可用相同的 CMake 构建和安装命令。
+
+Linux 的系统密钥存储需要 libsecret 和运行中的 Secret Service。缺少服务时，密钥只在本次运行中使用。构建时可用 `-DINKK_WITH_LIBSECRET=OFF` 明确关闭。无图形会话时可运行 `QT_QPA_PLATFORM=offscreen ./build-linux/Inkk --export input.md output.pdf`。
+
+### macOS
+
+准备 Xcode 命令行工具、CMake、Ninja 和 Qt 桌面套件，建议包含 Qt PDF 与 Qt Image Formats。以下示例使用 Qt 在线安装器的目录，按本机路径调整。
+
+```sh
+sh scripts/build-unix.sh --package -DCMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/macos"
+open build-macos/Inkk.app
+```
+
+`--package` 调用 Qt 部署工具，将运行库与插件装入应用包，并在 `dist` 生成 DMG。要同时支持 Apple Silicon 和 Intel，可在使用通用版依赖时追加 `'-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'`。也可运行 `cmake --install build-macos --prefix "$PWD/build-macos/stage"` 得到可单独检查的 `stage/Inkk.app`。脚本不执行 Developer ID 签名或公证。macOS 的系统密钥存储使用钥匙串。
+
+Linux 和 macOS 共用 [构建脚本](scripts/build-unix.sh)。可通过 `CMAKE_BUILD_PARALLEL_LEVEL` 调整并发，通过 `INKK_BUILD_DIR` 和 `INKK_DIST_DIR` 指定目录。找不到 Qt PDF 或传入 `-DINKK_WITH_QT_PDF=OFF` 时，PDF 可交给系统应用打开，导出 PDF 仍可用。
+
+### Windows
+
+实测环境为 Windows 11 x64、Qt 6.10.1、MinGW 13.1 和 Ninja。此 MinGW 套件已附带 zlib，使用独立安装时可指定 `ZLIB_ROOT`。
 
 在项目目录中使用 PowerShell，按本机 Qt 路径调整参数。
 
@@ -101,7 +140,9 @@
 .\scripts\build-windows.ps1 -QtDir D:\Qt\6.10.1\mingw_64 -Package -Installer -MakeNSIS 'D:\Tools\nsis-3.13\Bin\makensis.exe'
 ```
 
-也可在已配置编译器和 Qt 路径的终端中直接用 CMake。
+### 直接使用 CMake
+
+已配置编译器和 Qt 路径的终端可直接运行以下命令。
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON

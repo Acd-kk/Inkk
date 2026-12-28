@@ -63,9 +63,11 @@ void AssistantPanel::configure()
     token->setEchoMode(QLineEdit::Password);
     token->setClearButtonEnabled(true);
     form->addRow(tr("API 密钥"),token);
-    auto *persist = new QCheckBox(tr("使用 Windows 凭据管理器保存密钥"));
-    persist->setChecked(vault::persistent() && QSettings().value("chat/remember",false).toBool());
-    persist->setVisible(vault::persistent());
+    auto *persist = new QCheckBox(tr("将密钥保存到系统凭据库"));
+    const vault::PreviousKey previous{saved.account(),QSettings().value("chat/remember").toBool()};
+    const bool canRemember=vault::persistent();
+    persist->setChecked(canRemember && previous.remembered);
+    persist->setVisible(canRemember);
     form->addRow(persist);
     auto *message = new QLabel(tr("仅在点击发送时连接。改动服务地址会清空密钥输入框。未勾选保存时，密钥只在本次运行中使用。"));
     message->setWordWrap(true);
@@ -91,8 +93,8 @@ void AssistantPanel::configure()
     connect(reset,&QPushButton::clicked,&box,[&] {
         if (!Dialog::confirm(&box,tr("移除助手配置？"),
                 tr("将移除本机保存的接口地址、模型和密钥。"),tr("移除"))) return;
-        if (!saved.endpoint.isEmpty() && !vault::write("chat",saved.account(),{},false)) {
-            box.setError(tr("请检查 Windows 凭据管理器。"));
+        if (!saved.endpoint.isEmpty() && !vault::write("chat",saved.account(),{},false,previous)) {
+            box.setError(tr("请检查系统凭据存储。"));
             return;
         }
         QSettings().remove("chat");
@@ -106,18 +108,17 @@ void AssistantPanel::configure()
             box.setError(error);
             return;
         }
-        if (!vault::write("chat",config.account(),config.token,persist->isChecked())) {
-            box.setError(tr("无法写入凭据管理器，请尝试仅在本次使用。"));
+        const bool remember=persist->isChecked() && !config.token.isEmpty();
+        if (!vault::write("chat",config.account(),config.token,remember,previous)) {
+            box.setError(tr("无法更新密钥，请检查系统凭据库是否可用。"));
             return;
         }
-        if (!saved.endpoint.isEmpty() && saved.account()!=config.account())
-            vault::write("chat",saved.account(),{},false);
         QSettings store;
         store.setValue("chat/provider",int(config.provider));
         store.remove("chat/ollama");
         store.setValue("chat/server",config.endpoint);
         store.setValue("chat/model",config.model);
-        store.setValue("chat/remember",persist->isChecked());
+        store.setValue("chat/remember",remember);
         box.accept();
     });
     if (box.exec()==QDialog::Accepted) {

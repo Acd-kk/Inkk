@@ -27,17 +27,21 @@ GraphModel linksFor(const Library &library,const QString &active,const QString &
     QList<Entry> files;
     for (const auto &file : library.files)
         if (isMarkdown(file.path)) files.append(file);
-    QHash<QString,int> aliases;
+    QHash<QString,int> paths,aliases;
+    const auto pathKey=[](const QString &name) {
+        return pathCase==Qt::CaseInsensitive ? name.toCaseFolded() : name;
+    };
     QSet<int> selected;
-    const auto key = active.toCaseFolded();
     int focus = -1;
     for (int i=0;i<files.size();++i) {
         const auto &e = files[i];
-        for (auto name : {e.path,e.relative,QFileInfo(e.path).completeBaseName(),e.title}) {
+        paths.insert(pathKey(e.path),i);
+        paths.insert(pathKey(e.relative),i);
+        for (auto name : {QFileInfo(e.path).completeBaseName(),e.title}) {
             name = name.toCaseFolded();
             if (!aliases.contains(name)) aliases.insert(name,i);
         }
-        const bool current = e.path.toCaseFolded()==key;
+        const bool current=e.path.compare(active,pathCase)==0;
         if (current) focus=i;
         all.vertices.append({e.title,e.path,{},0,false,current});
     }
@@ -54,10 +58,14 @@ GraphModel linksFor(const Library &library,const QString &active,const QString &
         const auto &e = files[i];
         const auto dir = QFileInfo(e.path).absoluteDir();
         for (const auto &link : e.links) {
-            const auto ref = QUrl::fromPercentEncoding(link.section('#',0,0).toUtf8()).trimmed().toCaseFolded();
+            const auto ref=pathKey(QUrl::fromPercentEncoding(link.section('#',0,0).toUtf8()).trimmed());
             if (ref.isEmpty()) continue;
-            auto near = QDir::cleanPath(dir.filePath(ref)).toCaseFolded();
-            const int b = aliases.value(near,aliases.value(near+".md",aliases.value(ref,aliases.value(ref+".md",-1))));
+            const auto near=pathKey(QDir::cleanPath(dir.filePath(ref)));
+            int b=paths.value(near,-1);
+            if (b<0) b=paths.value(near+".md",-1);
+            if (b<0) b=paths.value(ref,-1);
+            if (b<0) b=paths.value(ref+".md",-1);
+            if (b<0) b=aliases.value(ref.toCaseFolded(),-1);
             edge(i,b);
         }
         if (tags) for (const auto &tag : e.tags) {
@@ -384,7 +392,7 @@ void GraphPanel::display(const Library &input,const QString &name,const Theme &c
     canvas->theme = theme;
     canvas->update();
     local->setEnabled(std::any_of(library.files.cbegin(),library.files.cend(),[&](const Entry &e) {
-        return isMarkdown(e.path) && e.path.compare(name,Qt::CaseInsensitive)==0;
+        return isMarkdown(e.path) && e.path.compare(name,pathCase)==0;
     }));
     open->setVisible(library.root.isEmpty());
     refresh();

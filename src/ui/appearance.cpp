@@ -85,17 +85,11 @@ const char *path(Glyph glyph)
 QPixmap draw(Glyph glyph, const QColor &color, int size, int scale)
 {
     const auto stroke = glyph == Glyph::More ? "3.5" : glyph == Glyph::Bold ? "2.9" : "1.8";
-    const QString svg = glyph == Glyph::Logo
-        ? QStringLiteral(R"svg(<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
-            <rect width="40" height="40" rx="9" fill="#205449"/>
-            <path fill="#a9d7c1" d="M22 9.3 25.2 6.1a1.8 1.8 0 0 1 2.6 0l6.1 6.1a1.8 1.8 0 0 1 0 2.6L30.7 18z"/>
-            <path fill="#fffef6" d="m6.8 33.2 3.9-17.4 9.4-4.6 8.7 8.7-4.6 9.4z"/>
-            <circle cx="17.5" cy="22.5" r="2.8" fill="#205449"/>
-            <path fill="none" stroke="#205449" stroke-width="1.9" d="m6.4 33.6 11.1-11.1"/></svg>)svg")
-        : QStringLiteral(R"(<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+    QSvgRenderer renderer;
+    if (glyph == Glyph::Logo) renderer.load(QStringLiteral(":/inkk.svg"));
+    else renderer.load(QStringLiteral(R"(<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
             <path fill="none" stroke="%1" stroke-width="%2" stroke-linecap="round"
-            stroke-linejoin="round" d="%3"/></svg>)").arg(color.name(), stroke, path(glyph));
-    QSvgRenderer renderer(svg.toUtf8());
+            stroke-linejoin="round" d="%3"/></svg>)").arg(color.name(),stroke,path(glyph)).toUtf8());
     QPixmap image(size * scale, size * scale);
     image.fill(Qt::transparent);
     QPainter painter(&image);
