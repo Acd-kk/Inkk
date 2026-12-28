@@ -4,6 +4,7 @@
 #include "ui/formcontrols.h"
 
 #include <QBoxLayout>
+#include <QCheckBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QPainter>
@@ -52,9 +53,10 @@ protected:
         p.setFont(body.body());
         for (int i=0;i<2;++i) {
             const auto line=example.section('\n',i,i);
-            const QRectF area(left,height()*.5+pitch*(i-1),extent,pitch);
+            const auto first=i==0 && body.indentParagraphs ? page::firstLineIndent(body,extent) : 0.;
+            const QRectF area(left+first,height()*.5+pitch*(i-1),extent-first,pitch);
             p.drawText(area,Qt::AlignLeft|Qt::AlignVCenter,
-                       p.fontMetrics().elidedText(line,Qt::ElideRight,extent));
+                       p.fontMetrics().elidedText(line,Qt::ElideRight,qFloor(area.width())));
         }
     }
 private:
@@ -66,7 +68,7 @@ private:
 };
 } // namespace
 
-TypographySettings::TypographySettings(const QSettings &settings,const WritingStyle &style)
+TypographySettings::TypographySettings(const QSettings &settings,const WritingStyle &style,QCheckBox *indentParagraphs)
 {
     setObjectName("typography");
     // The controls wrap on resize. Their initial single-line minimum would
@@ -74,7 +76,7 @@ TypographySettings::TypographySettings(const QSettings &settings,const WritingSt
     setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     auto *column=new QVBoxLayout(this);
     column->setContentsMargins(0,0,0,0);
-    column->setSpacing(11);
+    column->setSpacing(8);
     auto *header=new QFormLayout;
     header->setRowWrapPolicy(QFormLayout::WrapLongRows);
     header->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
@@ -134,12 +136,14 @@ TypographySettings::TypographySettings(const QSettings &settings,const WritingSt
         next.codeFamily=codeFont->currentData().toString();
         next.leading=leading->value();
         next.width=columnWidth->value();
+        next.indentParagraphs=indentParagraphs->isChecked();
         codeSample->setFont(next.mono(qBound(13,next.size-1,20)));
         sample->refresh(interfaceFont(uiFont->currentData().toString(),uiSize->value()),next);
         reset->setEnabled(uiFont->currentIndex()!=0 || bodyFont->currentIndex()!=0 || codeFont->currentIndex()!=0 ||
             uiSize->value()!=14 || next.size!=WritingStyle::DefaultSize ||
             next.leading!=WritingStyle::DefaultLeading || next.width!=WritingStyle{}.width);
     };
+    connect(indentParagraphs,&QCheckBox::toggled,this,refresh);
     for (auto *c : {uiFont,bodyFont,codeFont})
         connect(c,&QComboBox::currentIndexChanged,this,refresh);
     for (auto *value : {uiSize,bodySize,leading,columnWidth})

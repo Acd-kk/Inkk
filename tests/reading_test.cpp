@@ -113,6 +113,42 @@ private slots:
 #endif
     }
 
+    void taskMarks()
+    {
+        for (bool dark:{false,true}) {
+            WritingStyle style;
+            style.colors=themeFor(dark);
+            style.size=18;
+            MarkdownPreview preview(nullptr,MarkdownPreview::Column::Centered);
+            prepare(preview,style,{600,420});
+            preview.display("- [ ] Plan\n  - [x] Finished",{},style);
+            const auto image=preview.viewport()->grab().toImage();
+            preview.selectAll();
+            const auto text=preview.textCursor().selectedText();
+            QVERIFY(text.contains("☐  Plan") && text.contains("☑  Finished"));
+            int tasks=0;
+            for (auto b=preview.document()->begin();b.isValid();b=b.next()) {
+                if (!b.blockFormat().hasProperty(page::taskChecked)) continue;
+                const bool done=b.blockFormat().boolProperty(page::taskChecked);
+                QCOMPARE(done,tasks==1);
+                // Measure the filled area to the left of the first word.
+                // A missing mark or a fallback text glyph cannot fill the box.
+                QTextCursor word(b);
+                word.setPosition(b.position()+3);
+                const auto caret=preview.cursorRect(word);
+                const auto dpr=image.devicePixelRatio();
+                int ink=0;
+                for (int y=caret.center().y()-11;y<=caret.center().y()+11;++y)
+                    for (int x=caret.left()-26;x<caret.left()-3;++x)
+                        if (image.pixelColor(qRound(x*dpr),qRound(y*dpr))==style.colors.accent) ++ink;
+                if (done) QVERIFY2(ink>110,qPrintable(QString::number(ink)));
+                else QCOMPARE(ink,0);
+                ++tasks;
+            }
+            QCOMPARE(tasks,2);
+        }
+    }
+
     void wrappedLists_data()
     {
         QTest::addColumn<int>("pixels");

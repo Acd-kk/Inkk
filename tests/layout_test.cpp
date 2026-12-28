@@ -76,6 +76,36 @@ private slots:
         QVERIFY(!edit.document()->isModified());
     }
 
+    void paragraphIndent()
+    {
+        MarkdownEditor edit;
+        edit.setAttribute(Qt::WA_DontShowOnScreen);
+        edit.resize(420,480);
+        edit.show();
+        const auto body=QStringLiteral("一条很长的正文，用于检查首行和自动换行后的对齐。").repeated(4);
+        const auto source="# 标题\n\n"+body+"\n\n- 列表\n\n　　保留已有缩进";
+        edit.load(source);
+        auto *paper=static_cast<PaperLayout *>(edit.document()->documentLayout());
+        auto line=[&](int row,int n=0){return edit.document()->findBlockByNumber(row).layout()->lineAt(n);};
+        const auto base=line(2).x(), heading=line(0).x(), bullet=line(4).x(), spaces=line(6).x();
+        auto style=edit.writingStyle();
+        style.indentParagraphs=true;
+        edit.configure(style,{},true,false,false);
+        QCOMPARE(line(2).x(),base+style.size*2);
+        QCOMPARE(line(2,1).x(),base);
+        QCOMPARE(line(0).x(),heading);
+        QCOMPARE(line(4).x(),bullet);
+        QCOMPARE(line(6).x(),spaces);
+        const auto block=edit.document()->findBlockByNumber(2);
+        const auto y=paper->rectFor(2).y()+line(2).y()+line(2).height()*.5;
+        QCOMPARE(paper->hitTest({base,y},Qt::FuzzyHit),block.position());
+        QCOMPARE(paper->hitTest({line(2).cursorToX(3),y},Qt::FuzzyHit),block.position()+3);
+        edit.configure(style,{},false,false,false);
+        QCOMPARE(line(2).x(),0.);
+        QCOMPARE(edit.source(),source);
+        QVERIFY(!edit.document()->isModified() && !edit.document()->isUndoAvailable());
+    }
+
     void caretFollowsLayout()
     {
         MarkdownEditor edit;

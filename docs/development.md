@@ -91,6 +91,10 @@ ctest --test-dir build --output-on-failure
 
 ## 专项测试与界面样张
 
+运行 `ctest --test-dir build -R "^(tabs|source)$" --output-on-failure` 可复测连续关页、批量保存与取消、临时标签、恢复顺序、源码换行和行号选区。`inkk_gallery --tabs` 在当前目录的 `gallery` 下生成深浅主题、窄窗口和多选列表样张。
+
+运行 `ctest --test-dir build -R "^browser" --output-on-failure` 可复测概览、目录历史、筛选、置顶、重命名和未保存文稿的保护。测试覆盖五种界面语言下筛选栏的宽度、键盘操作和卡片之间的空白。`inkk_gallery --library` 生成卡片、列表、窄窗、日夜主题和图文笔记的窗口样张。目录扫描与本地封面解码在后台执行，索引范围以外的文件仍可按名称浏览。
+
 Windows 下可用 `ctest --test-dir build -R window_resize --output-on-failure` 单独检查窗口。测试在独立桌面上验证四边和四角的系统缩放、标题栏双击及滚动条交互。如果系统限制了创建桌面，测试改用不可见窗口，跳过需要显示窗口的用例。`inkk_gallery --windows` 可以生成最小窗口、窄窗查找与替换、侧栏和深色模式的样张。
 
 `ctest --test-dir build -R "^settings" --output-on-failure` 可单独检查五种界面语言下的窄窗口布局，以及设置页的输入、滚动、字体搜索与收起、快捷键录入与取消、托盘菜单的位置和操作。设置环境变量 `INKK_DUMP_SAMPLES=1` 后，在构建目录中直接运行 `settings_test`，可以在 `gallery` 下查看设置、托盘菜单与导出窗口的样张。

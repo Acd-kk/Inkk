@@ -4,6 +4,7 @@
 #include "render/textstyle.h"
 
 #include <QPainter>
+#include <QPainterPath>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QTextDocument>
@@ -26,6 +27,26 @@ int columns(int n)
 bool codeLike(const Block &b)
 {
     return b.kind == Kind::Code || b.kind == Kind::Metadata || b.kind == Kind::Diagram || b.kind == Kind::Math;
+}
+
+// Qt permits a break between any two ideographs. When that would separate
+// a short quantity from its unit, move the whole expression to the next run.
+// Keep all offsets in the original document, including for hit testing.
+void wrapQuantity(QTextLine &run,QStringView text,qreal available)
+{
+    const int end=run.textStart()+run.textLength();
+    if (end>=text.size() || end-run.textStart()<5) return;
+    const auto number=[](QChar c) {
+        return c.isDigit() || QStringView(u"零〇一二两兩三四五六七八九十百千万萬亿億几幾半").contains(c);
+    };
+    if (!number(text[end-1])) return;
+    int unit=end, start=end-1;
+    while (unit<text.size() && unit-end<6 && number(text[unit])) ++unit;
+    if (unit>=text.size() || !QStringView(u"年季月周週天日时時分秒次个個件本份位家元块塊公里米层層页頁台臺").contains(text[unit])) return;
+    while (start>run.textStart() && unit-start<6 && number(text[start-1])) --start;
+    if (start<=run.textStart() || number(text[start-1])) return;
+    const qreal width=run.cursorToX(start)-run.cursorToX(run.textStart());
+    if (width>=available*.6 && width<available) run.setLineWidth(width+.25);
 }
 
 // QTextLayout::drawCursor inverts a full font box, including the generous
@@ -140,7 +161,7 @@ void PaperLayout::documentChanged(int position, int removed, int added)
     const auto block=document()->findBlock(position);
     const int i=block.blockNumber();
     const int count=document()->blockCount();
-    const bool sameWidth=pageWidth==size.width();
+    const bool sameWidth=pageWidth==laidOutWidth;
     if (sameWidth && i>=0 && i<count && book.lines.size()==count && (added || removed) &&
         position+removed<=book.offsets[i]+book.lines[i].size()+1 &&
         position+added<=block.position()+block.length() && block.position()==book.offsets[i]) {
@@ -153,8 +174,7 @@ void PaperLayout::documentChanged(int position, int removed, int added)
     }
     const auto tail=document()->findBlock(qMin(position+added,document()->characterCount()-1));
     const bool partial=sameWidth && !book.lines.isEmpty() && rows.size()==book.lines.size()
-        && i>=0 && tail.isValid() && (added || removed) &&
-        (visual || !style.lineNumbers || columns(book.lines.size())==columns(count));
+        && i>=0 && tail.isValid() && (added || removed);
     reflow(true,-1,partial ? i : -1,tail.blockNumber());
 }
 
@@ -195,7 +215,7 @@ void PaperLayout::reflow(bool parse,int only,int changedFirst,int changedLast)
     // Hold the previous frame's image leases until the new one is composed.
     decltype(cards) previousCards;
     decltype(pictures) previousPictures;
-    if (only < 0 || only >= book.lines.size() || rows.size() != book.lines.size() || width != size.width()) {
+    if (only < 0 || only >= book.lines.size() || rows.size() != book.lines.size() || width != laidOutWidth) {
         only = -1;
         previousCards.swap(cards);
         previousPictures.swap(pictures);
@@ -260,14 +280,19 @@ void PaperLayout::reflow(bool parse,int only,int changedFirst,int changedLast)
         }
     }
 
-    const QSizeF next(width, y + padding);
+    laidOutWidth=width;
+    qreal extent=width;
+    if (!visual && !style.wrapSource) {
+        for (const auto &row:std::as_const(rows)) extent=qMax(extent,row.extent);
+    }
+    const QSizeF next(extent, y + padding);
     if (size != next) {
         size = next;
         emit documentSizeChanged(size);
         // A scrollbar can appear synchronously while the layout is guarded.
-        if (size.width()!=pageWidth)
+        if (laidOutWidth!=pageWidth)
             QTimer::singleShot(0,this,[this] {
-                if (size.width()!=pageWidth) refresh();
+                if (laidOutWidth!=pageWidth) refresh();
             });
     }
     emit update();
@@ -276,7 +301,7 @@ void PaperLayout::reflow(bool parse,int only,int changedFirst,int changedLast)
 void PaperLayout::measureCard(const Block &b, qreal width)
 {
     Card card;
-    const qreal content = qMax(60., width - 16.);
+    const qreal content = qMax(60., b.kind==Kind::Image ? width : width - 16.);
     if (b.kind == Kind::Table) {
         card.table = book.table(b);
         const int count=card.table.alignment.size();
@@ -360,10 +385,10 @@ void PaperLayout::layoutLine(int i, QTextBlock block, qreal width)
 
     qreal before = 0, after = 0, x = 0, right = 0;
     row.skip = 0;
+    row.extent = 0;
     if (source) {
-        if (style.lineNumbers && !visual)
-            x = qMax(34., columns(int(book.lines.size())) * style.size * 0.62 + 18);
         if (visual) { x = 16; right = 16; before = first ? 10 : 0; after = last ? 10 : 0; }
+        else right=3;
     } else if (card) {
         if (first)
             measureCard(b, width - page::gutter);
@@ -406,14 +431,18 @@ void PaperLayout::layoutLine(int i, QTextBlock block, qreal width)
         layout->setFormats(styles(i, b, display));
     layout->setCacheEnabled(true);
     auto option = document()->defaultTextOption();
-    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    option.setTabStopDistance(QFontMetricsF(style.mono()).horizontalAdvance("    "));
+    const bool wrap=visual || style.wrapSource;
+    option.setWrapMode(wrap ? QTextOption::WrapAtWordBoundaryOrAnywhere : QTextOption::NoWrap);
+    option.setTabStopDistance(QFontMetricsF(style.mono(visual ? 0 : style.size)).horizontalAdvance("    "));
     layout->setTextOption(option);
     const bool hiddenLine = !composing && (card || underline || (display &&
         ((b.kind == Kind::Rule && !editingRule(i)) || (code && (first || (last && b.closed)))
          || (b.kind == Kind::Callout && first))));
     qreal h = before;
     const qreal available = qMax(16., width - x - right);
+    const qreal initial=display && first && page::indented(style,b,book.lines[i])
+        ? page::firstLineIndent(style,available) : 0;
+    qreal continuation=0;
     const bool blank = display && b.kind == Kind::Blank && !composing;
     layout->beginLayout();
     for (;;) {
@@ -421,7 +450,23 @@ void PaperLayout::layoutLine(int i, QTextBlock block, qreal width)
         if (!line.isValid())
             break;
         auto run = line;
-        run.setLineWidth(hiddenLine ? 1000000 : available);
+        const qreal indent=run.textStart()>0 ? continuation : initial;
+        run.setLineWidth(hiddenLine ? 1000000 : available-indent);
+        if (wrap && !visual && !composing && !code && (language.isEmpty() || language=="plaintext"))
+            wrapQuantity(run,book.lines[i],available-indent);
+        if (!wrap) {
+            row.extent=qMax(row.extent,qreal(qCeil(run.horizontalAdvance()+right+2)));
+        } else if (!visual && !run.textStart() && run.textLength()<book.lines[i].size()) {
+            // Keep the text after Markdown list markers and source indentation
+            // aligned without inserting any new whitespace into the document.
+            const auto &text=book.lines[i];
+            int prefix=0;
+            while (prefix<run.textLength() && text[prefix].isSpace()) ++prefix;
+            if (b.list() && first) prefix=qMax(prefix,b.prefix);
+            if (b.kind==Kind::Quote || b.kind==Kind::Callout) prefix=qMax(prefix,quotePrefix(text));
+            const qreal advance=prefix>0 ? run.cursorToX(qMin(prefix,run.textLength())) : 0;
+            continuation=qBound(0.,advance>0 ? advance : option.tabStopDistance()/2.,available*.32);
+        }
         const qreal natural = run.height();
         qreal step = qMax(natural + 2, (code || source) ? lineHeight * .94 : lineHeight);
         if (display && b.kind == Kind::Heading)
@@ -435,7 +480,7 @@ void PaperLayout::layoutLine(int i, QTextBlock block, qreal width)
                 if (picture.start >= run.textStart() && picture.start < run.textStart() + run.textLength())
                     step = qMax(step, picture.size.height() + 4);
         }
-        run.setPosition(QPointF(x, h + (step - natural) / 2));
+        run.setPosition(QPointF(x+indent, h + (step - natural) / 2));
         h += step;
     }
     layout->endLayout();
@@ -650,8 +695,7 @@ QRectF PaperLayout::checkRect(int i) const
 {
     const auto &row = rows.at(i);
     const auto line = document()->findBlockByNumber(i).layout()->lineAt(0);
-    const qreal half = qMin(10., style.size * .47);
-    return {row.x - 25, row.y + line.y() + line.height() / 2. - half, half * 2, half * 2};
+    return page::taskBounds(row.x,row.y+line.y()+line.height()/2.,style.size);
 }
 
 QRectF PaperLayout::copyRect(const Block &block) const
@@ -669,6 +713,22 @@ int PaperLayout::visibleStart(int line) const
     return line >= 0 && line < rows.size() ? rows[line].skip : 0;
 }
 
+int PaperLayout::wrappedLineAt(const QTextLayout &layout,qreal localY)
+{
+    // A single logical line can occupy thousands of screen rows, each
+    // with its own height. Split each interline gap at the midpoint.
+    int first=0, last=layout.lineCount()-1;
+    if (last<0) return -1;
+    while (first<last) {
+        const int mid=first+(last-first)/2;
+        const auto line=layout.lineAt(mid);
+        const qreal boundary=(line.y()+line.height()+layout.lineAt(mid+1).y())/2.;
+        if (localY<boundary) last=mid;
+        else first=mid+1;
+    }
+    return first;
+}
+
 int PaperLayout::hitTest(const QPointF &point, Qt::HitTestAccuracy accuracy) const
 {
     if (rows.isEmpty())
@@ -683,17 +743,14 @@ int PaperLayout::hitTest(const QPointF &point, Qt::HitTestAccuracy accuracy) con
         return -1;
     const auto *layout = block.layout();
     const auto &row = rows[i];
-    for (int n = 0; n < layout->lineCount(); ++n) {
-        const auto line = layout->lineAt(n);
-        if (n + 1 < layout->lineCount() && point.y() >= row.y + layout->lineAt(n + 1).y() - 2)
-            continue;
-        if (accuracy == Qt::ExactHit && !line.naturalTextRect().contains(point - QPointF(0, row.y)))
-            return -1;
-        int pos = line.xToCursor(point.x(), accuracy == Qt::ExactHit ? QTextLine::CursorOnCharacter : QTextLine::CursorBetweenCharacters);
-        pos = qBound(row.skip, pos, block.length() - 1);
-        return block.position() + pos;
-    }
-    return block.position();
+    const int n=wrappedLineAt(*layout,point.y()-row.y);
+    if (n<0) return block.position();
+    const auto line=layout->lineAt(n);
+    if (accuracy == Qt::ExactHit && !line.naturalTextRect().contains(point - QPointF(0, row.y)))
+        return -1;
+    const int pos=line.xToCursor(point.x(), accuracy==Qt::ExactHit
+        ? QTextLine::CursorOnCharacter : QTextLine::CursorBetweenCharacters);
+    return block.position()+qBound(row.skip,pos,block.length()-1);
 }
 
 QRectF PaperLayout::repairRect(const Block &b) const
@@ -714,8 +771,18 @@ void PaperLayout::drawCard(QPainter *p, const Block &b) const
     const auto bounds = cardRect(b);
     const auto &t = style.colors;
     if (card.figure.valid()) {
+        p->save();
+        if (b.kind==Kind::Image && bounds.width()>=220 && bounds.height()>=100) {
+            // Only soften standalone pictures on the writing surface. Code,
+            // formulae, diagrams, original files and exports stay untouched.
+            p->setRenderHint(QPainter::Antialiasing);
+            QPainterPath frame;
+            frame.addRoundedRect(bounds,7,7);
+            p->setClipPath(frame,Qt::IntersectClip);
+        }
         p->setRenderHint(QPainter::SmoothPixmapTransform);
         p->drawImage(bounds, card.figure.pixels);
+        p->restore();
         return;
     }
     if (b.kind != Kind::Table) {
@@ -776,6 +843,7 @@ void PaperLayout::drawCard(QPainter *p, const Block &b) const
 
 void PaperLayout::drawDecoration(QPainter *p, const Block &b, int i) const
 {
+    if (!visual) return;
     const bool first = i == b.first, last = i == b.last;
     const auto &t = style.colors;
     const auto rect = rectFor(i);
@@ -789,13 +857,7 @@ void PaperLayout::drawDecoration(QPainter *p, const Block &b, int i) const
     const QRectF group(page::gutter, rows[b.first].y, size.width()-page::gutter,
                        rows[b.last].y+rows[b.last].height-rows[b.first].y);
     p->setPen(Qt::NoPen);
-    if (!visual) {
-        if (style.lineNumbers) {
-            p->setPen(i == activeLine ? t.accent : t.subtle);
-            p->setFont(style.mono(style.size - 4));
-            p->drawText(tag, Qt::AlignRight | Qt::AlignVCenter, QString::number(i + 1));
-        }
-    } else if (b.first == raw) {
+    if (b.first == raw) {
         if (first) {
             p->setBrush(t.card);
             p->drawRoundedRect(group, 7, 7);
@@ -849,16 +911,7 @@ void PaperLayout::drawDecoration(QPainter *p, const Block &b, int i) const
         p->setPen(t.accent);
         p->drawText(QPointF(row.x-row.markerWidth,row.y+line.y()+line.ascent()),page::markerText(b));
     } else if (b.kind == Kind::Task) {
-        const auto r = checkRect(i);
-        const bool done = b.info != "[ ]";
-        p->setBrush(done ? t.accent : t.paper);
-        p->setPen(QPen(done ? t.accent : t.muted, 1.45));
-        p->drawRoundedRect(r, 4, 4);
-        if (done) {
-            p->setPen(QPen(t.paper, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            const auto c = r.center();
-            p->drawPolyline(QPolygonF{c + QPointF(-4, 0), c + QPointF(-1, 3), c + QPointF(4.5, -3)});
-        }
+        page::drawTask(*p,checkRect(i),b.info!="[ ]",t);
     }
 }
 

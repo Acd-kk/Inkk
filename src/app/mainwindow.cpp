@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "ui/documenttabs.h"
 #include "ui/appearance.h"
 #include "documents/guides.h"
 #include "integrations/desktop.h"
@@ -129,13 +130,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     });
     connect(&notification,&QTimer::timeout,this,&MainWindow::updateTitle);
     connect(&watchTimer,&QTimer::timeout,this,&MainWindow::checkDisk);
-    connect(&watcher,&QFileSystemWatcher::fileChanged,this,[this](const QString &name){
+    connect(&watcher,&WorkspaceWatcher::fileChanged,this,[this](const QString &name){
         if (active && name == active->path) watchTimer.start();
         workspace.fileChanged(name);
     });
-    connect(&watcher,&QFileSystemWatcher::directoryChanged,&workspace,&WorkspaceIndex::refresh);
+    connect(&watcher,&WorkspaceWatcher::directoryChanged,&workspace,&WorkspaceIndex::refresh);
     connect(&workspace,&WorkspaceIndex::changed,this,&MainWindow::populateDocuments);
-    connect(&workspace,&WorkspaceIndex::changed,this,&MainWindow::watchFolders);
+    connect(&workspace,&WorkspaceIndex::changed,this,[this]{watcher.setLibrary(workspace.library());});
     connect(&workspace,&WorkspaceIndex::changed,this,&MainWindow::refreshLinks);
     connect(editor,&QTextEdit::textChanged,this,[this] {
         if (loading || !active) return;
@@ -173,11 +174,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     connect(qApp->styleHints(),&QStyleHints::colorSchemeChanged,this,[this] {
-#else
-    connect(qApp,&QGuiApplication::paletteChanged,this,[this] {
-#endif
         if (settings.value("followSystem").toBool()) updateAppearance();
     });
+#endif
     recoveries = journal.available();
     updateAppearance();
     if (settings.value("emptyStart",!qApp->property("inkkDemo").toBool()).toBool()) newDocument();
@@ -200,12 +199,17 @@ void MainWindow::updateAppearance()
     style.width = qBound(480,settings.value("width",710).toInt(),1400);
     style.leading = qBound(120,settings.value("leading",WritingStyle::DefaultLeading).toInt(),230);
     style.lineNumbers = settings.value("lineNumbers",true).toBool();
+    style.indentParagraphs = settings.value("indentParagraphs",false).toBool();
     const auto uiFont=interfaceFont(settings.value("uiFont").toString(),
                                     qBound(12,settings.value("uiSize",14).toInt(),18));
     // Styled controls and popup windows resolve their fonts against the application.
     if (qApp->font()!=uiFont) qApp->setFont(uiFont);
     setFont(uiFont);
     applyTheme(this,style.colors);
+    const int defaultScene=settings.value("themeFile").toString().isEmpty() ? SidebarSurface::Mountains : SidebarSurface::Plain;
+    const auto scene=SidebarSurface::Mode(qBound(0,settings.value("sidebarScene",defaultScene).toInt(),2));
+    const auto sample=settings.value("sidebarSample").value<QImage>();
+    for (auto *area:{sidebar,navBar}) area->setScene(scene,sample);
     action["theme"]->setChecked(dark);
     setGlyph(themeButton, dark ? Glyph::Sun : Glyph::Moon);
     themeButton->setToolTip(dark ? tr("切换浅色模式") : tr("切换深色模式"));
@@ -226,6 +230,7 @@ void MainWindow::updateAppearance()
 void MainWindow::configureEditor()
 {
     const bool live=view==Edit || (view==Preview && active && active->editMode==Edit);
+    style.wrapSource=action["wrapSource"]->isChecked();
     editor->configure(style,active ? active->directory() : QString(), live,
         settings.value("paragraph").toBool(),settings.value("typewriter").toBool(),
         settings.value("pairs",true).toBool(),
@@ -272,20 +277,27 @@ void MainWindow::updateTitle()
         stateLabel->setToolTip(active->path);
     }
     encodingLabel->setText(encodingName(active->file) + "     " + lineEndingName(active->file.ending));
+    action["closeSaved"]->setEnabled(std::any_of(notes.cbegin(),notes.cend(),[](const NotePtr &note){
+        return !note->path.isEmpty() && !note->dirty() && !note->conflict;
+    }));
+    action["allTabs"]->setEnabled(notes.size()>1);
+    auto temporary=browsingTab.lock();
+    if (temporary && (temporary->dirty() || temporary->conflict || temporary->doc->isUndoAvailable() ||
+                      temporary->doc->isRedoAvailable() || !settings.value("reuseTab",true).toBool())) {
+        browsingTab.reset();
+        temporary.reset();
+    }
+    const auto folders=tabFolders();
     for (int i = 0; i < notes.size(); ++i) {
         const auto &n = notes[i];
         const auto title = n->title();
-        tabs->setTabText(i, QString(title).replace("&","&&"));
-        const auto hint=(n->path.isEmpty() ? title : n->path)+(n->dirty() ? "\n"+tr("未保存") : QString());
-        tabs->setTabToolTip(i,hint);
-        tabs->setAccessibleTabName(i,hint);
-        auto *close=tabs->tabButton(i,QTabBar::RightSide);
-        if (close && close->property("dirty").toBool()!=n->dirty()) {
-            close->setProperty("dirty",n->dirty());
-            close->update();
-        }
+        auto hint=(n->path.isEmpty() ? title : n->path)+(n->dirty() ? "\n"+tr("未保存") : QString());
+        if (temporary==n) hint+="\n"+tr("临时标签页，双击保留");
+        tabStrip->updateDocument(i,title,folders.value(n->draftId),hint,n->dirty(),
+                                 temporary==n ? style.colors.subtle : QColor{});
     }
-    arrangeTabs();
+    tabStrip->arrange();
+    updateTrail();
 }
 
 void MainWindow::updateCursor()
@@ -299,6 +311,8 @@ void MainWindow::updateCursor()
     }
     posLabel->setText(c.hasSelection() ? tr("选中 %1 字符").arg(count)
         : tr("行 %1，列 %2").arg(c.blockNumber()+1).arg(c.positionInBlock()+1));
+    const int space=width()-(sidebar->isHidden() || overlay ? 0 : sidebar->width());
+    posLabel->setVisible(space>=550 && (view==Source || view==Split || (view==Edit && c.hasSelection())));
     const int position = view == Preview ? preview->cursorForPosition({1,18}).position() : c.position();
     trackHeading(position);
 }
@@ -457,6 +471,7 @@ void MainWindow::syncScroll(bool reverse)
 void MainWindow::switchView(View next)
 {
     if (!active || (active->previewOnly && next!=Preview)) return;
+    leaveBrowser();
     if (!active->previewOnly) preview->clearFile();
     if (!loading && view==next) {
         focusWriting();
@@ -471,8 +486,12 @@ void MainWindow::switchView(View next)
     const int inset=y-qRound(layout->rectFor(line).top());
     const bool atEnd=y>0 && y==old->maximum();
     const bool hadCursor=editor->viewport()->rect().intersects(editor->cursorRect());
+    // Qt can scroll the first glyph all the way to the viewport edge after
+    // Home. A view change must restore the document's actual top padding.
+    const bool atStart=!y || (previous!=Preview && line==0 && hadCursor && editor->textCursor().atStart());
     QScopedValueRollback guard(scrolling,true);
     view = next;
+    action["wrapSource"]->setEnabled(view==Source || view==Split);
     active->mode = next;
     if (view != Preview) active->editMode=next;
     if (search->isVisible()) search->dismiss();
@@ -506,12 +525,12 @@ void MainWindow::switchView(View next)
         auto *bar=editor->verticalScrollBar();
         if (view == Preview) {
             auto *to=preview->verticalScrollBar();
-            to->setValue(atEnd ? to->maximum() : mappedScroll(y,false));
+            to->setValue(atStart ? 0 : atEnd ? to->maximum() : mappedScroll(y,false));
         } else if (previous == Preview) {
             bar->setValue(atEnd ? bar->maximum() : mappedScroll(y,true));
         } else {
             const int pos=qRound(layout->rectFor(line).top())+inset;
-            bar->setValue(!y || (line==0 && inset<=1) ? 0 : atEnd ? bar->maximum() : pos);
+            bar->setValue(atStart || (line==0 && inset<=1) ? 0 : atEnd ? bar->maximum() : pos);
             if (hadCursor && !editor->viewport()->rect().intersects(editor->cursorRect()))
                 editor->ensureWritingPosition();
         }
@@ -523,6 +542,7 @@ void MainWindow::switchView(View next)
 
 void MainWindow::focusWriting()
 {
+    leaveBrowser();
     if (expandedGraph) expandGraph();
     if (floating) {
         floating=false;
@@ -533,6 +553,7 @@ void MainWindow::focusWriting()
 
 void MainWindow::toggleFocus()
 {
+    leaveBrowser();
     if (!focused && !drawer->isHidden()) showDrawer(nullptr);
     if (!focused && search->isVisible()) search->dismiss();
     floating = false;
@@ -562,16 +583,20 @@ void MainWindow::togglePanel()
         settings.setValue("panel",panelVisible);
     }
     fitLayout();
-    if (sidebar->isHidden()) focusWriting();
+    if (sidebar->isHidden()) focusPage();
     else if (floating) focusSidebar();
 }
 
 void MainWindow::showSidebar(int section, bool reveal)
 {
+    if (section!=0 && reveal) leaveBrowser();
     fileSection->setChecked(section == 0);
     outlineSection->setChecked(section == 1);
     linkSection->setChecked(section == 2);
     sidePages->setCurrentIndex(section);
+    filesTop->setVisible(section==0 && openFiles->isHidden());
+    sideTitle->setVisible(filesTop->isHidden());
+    sideTitle->setText(section==1 ? tr("文档大纲") : section==2 ? tr("文档链接") : tr("文件"));
     if (!reveal) return;
     settings.setValue("sidebarSection",section);
     if (expandedGraph) expandGraph();
@@ -607,7 +632,8 @@ void MainWindow::updateFileControls()
     fileTools->setVisible(visible);
     const bool searchable=!visible || (active->path==preview->filePath()
         && !preview->loadingFile() && preview->fileContent().page.isNull());
-    for (auto key:{"find","findNext","findPrevious"}) action[key]->setEnabled(searchable);
+    for (auto key:{"find","findNext","findPrevious"})
+        action[key]->setEnabled(browsing() ? action[key]==action["find"] : searchable);
     if (visible) {
         const auto &file=preview->fileContent();
         const bool current=active->path==preview->filePath();
@@ -644,7 +670,7 @@ void MainWindow::fitLayout()
 {
     if (!sidebar || !status || !drawer || !exitFocus) return;
     // Keep a usable writing column even when the outline or inspector is open.
-    const int manuscript = view == Split ? 780 : 650;
+    const int manuscript = browsing() ? 550 : view == Split ? 780 : 650;
     const int inspector = drawer->isHidden() ? 0 : 336;
     const int wanted = qMax(198,sideWidth);
     const bool narrow = width() < manuscript + inspector + 198 || expandedGraph;
@@ -660,17 +686,11 @@ void MainWindow::fitLayout()
     action["panel"]->setChecked(open);
     action["focus"]->setChecked(focused);
     sidebar->setFixedWidth(side);
-    const auto sections={fileSection,outlineSection,linkSection};
-    int labels=24+32+4*3; // padding, search and spacing
-    for (auto *section : sections) {
-        auto font=section->font();
-        font.setWeight(QFont::DemiBold);
-        labels+=QFontMetrics(font).horizontalAdvance(section->text())+16;
-    }
-    for (auto *section : sections) {
-        section->setToolButtonStyle(side<labels ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextOnly);
-        section->setToolTip(side<labels ? section->text() : QString{});
-    }
+    auto *prefs=sidebar->findChild<QToolButton *>("openPreferences");
+    const int prefWidth=prefs->fontMetrics().horizontalAdvance(prefs->text())+34;
+    const bool labelFits=prefWidth+164<=side;
+    prefs->setToolButtonStyle(labelFits ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+    prefs->setFixedWidth(labelFits ? prefWidth : 28);
     const bool revealing = open && sidebar->isHidden();
     sidebar->setVisible(open);
     if (revealing && sidePages->currentIndex() == 2) refreshLinks();
@@ -684,9 +704,11 @@ void MainWindow::fitLayout()
     sideGrip->setVisible(open && !overlay);
     const bool compact=width()<750;
     navBar->setFixedWidth(open && !overlay ? side : compact ? 86 : 158);
+    navBar->setDocked(open && !overlay);
     navBar->findChild<QToolButton *>("back")->setVisible(!compact);
     navBar->findChild<QToolButton *>("forward")->setVisible(!compact);
     fitTitleActions();
+    updateTrail();
     if (floating) {
         sidebar->setGeometry(0,0,side,deck->height());
         sidebar->raise();
@@ -699,7 +721,10 @@ void MainWindow::fitLayout()
     auto folder = QFileInfo(root).fileName();
     if (folder.isEmpty()) folder = root;
     const auto title = root.isEmpty() ? tr("最近打开") : folder;
-    workspaceButton->setText(workspaceButton->fontMetrics().elidedText(title,Qt::ElideMiddle,side-98));
+    browserButton->setVisible(!root.isEmpty());
+    sidebar->findChild<QToolButton *>("openLocation")->setVisible(root.isEmpty());
+    const auto display=workspaceButton->fontMetrics().elidedText(title,Qt::ElideMiddle,side-128);
+    workspaceButton->setText(QString(display).replace("&","&&"));
     workspaceButton->setToolTip(root.isEmpty() ? tr("工作区选项") : root);
     panelButton->setToolTip(open ? tr("收起侧栏") : tr("显示侧栏"));
     toolbar->setVisible(!focused && view != Preview && !expandedGraph && settings.value("toolbar",false).toBool());
@@ -708,14 +733,16 @@ void MainWindow::fitLayout()
     progress->setVisible(!focused && !expandedGraph && settings.value("progress",false).toBool());
     const int space = width() - (open && !overlay ? side : 0);
     statsLabel->setVisible(!active || !active->previewOnly || space >= 620);
-    encodingLabel->setVisible(space >= 790 && (!active || !active->previewOnly));
-    posLabel->setVisible(space >= 550 && view != Preview);
+    const bool sourceInfo = view==Source || view==Split;
+    encodingLabel->setVisible(space >= 790 && sourceInfo);
+    posLabel->setVisible(space >= 550 && (sourceInfo || (view==Edit && editor->textCursor().hasSelection())));
     fitSectionButton();
     fitFileAction();
 }
 
 void MainWindow::findText(bool replace)
 {
+    leaveBrowser();
     if (floatingDrawer) showDrawer(nullptr);
     if (expandedGraph) expandGraph();
     if (floating) focusWriting();

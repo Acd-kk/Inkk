@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "ui/workspacebrowser.h"
 #include "editor/markdowneditor.h"
 #include "ui/dialog.h"
 
@@ -71,22 +72,6 @@ bool requestName(QWidget *owner,const QString &title,const QString &label,const 
     return box.exec()==QDialog::Accepted;
 }
 } // namespace
-
-void MainWindow::watchFolders()
-{
-    const auto &library=workspace.library();
-    QStringList wanted;
-    if (!library.root.isEmpty()) {
-        wanted<<library.root;
-        const QDir dir(library.root);
-        for (const auto &sub:library.folders.mid(0,192)) wanted<<dir.filePath(sub);
-    }
-    QStringList extra;
-    for (const auto &path:watcher.directories())
-        if (!wanted.removeOne(path)) extra<<path;
-    if (!extra.isEmpty()) watcher.removePaths(extra);
-    if (!wanted.isEmpty()) watcher.addPaths(wanted);
-}
 
 void MainWindow::addFileActions(QMenu &menu,const QString &path)
 {
@@ -181,7 +166,7 @@ void MainWindow::remapPaths(const QString &from,const QString &to)
     for (const auto &note:std::as_const(notes)) {
         note->home=replace(note->home);
         if (inside(note->path,from)) {
-            if (watcher.files().contains(note->path)) watcher.removePath(note->path);
+            if (watcher.watches(note->path)) watcher.removePath(note->path);
             const bool wasMarkdown=note->markdown();
             note->path=replace(note->path);
             if (!note->path.isEmpty() && wasMarkdown!=note->markdown()) resetFileView(*note);
@@ -189,13 +174,25 @@ void MainWindow::remapPaths(const QString &from,const QString &to)
             note->lastDraftRevision=-1;
         }
     }
-    for (const auto *key:{"recent","recentFolders","session/paths"}) {
+    for (const auto *key:{"recent","recentFolders","session/paths","workspacePins"}) {
         auto names=settings.value(key).toStringList();
         for (auto &path:names) path=replace(path);
         names.removeAll(QString());
         names.removeDuplicates();
         settings.setValue(key,names);
     }
+    auto order=settings.value("folderSort").toMap();
+    for (const auto &key:order.keys()) {
+        if (!inside(key,from)) continue;
+        const auto value=order.take(key);
+        if (!to.isEmpty()) order.insert(replace(key),value);
+    }
+    settings.setValue("folderSort",order);
+    browser->remap(from,to);
+    QSet<QString> expanded;
+    for (const auto &path:std::as_const(expandedPaths))
+        if (const auto next=replace(path); !next.isEmpty()) expanded.insert(next);
+    expandedPaths=expanded;
     for (const auto *key:{"session/front","session/folder"})
         if (settings.contains(key)) settings.setValue(key,replace(settings.value(key).toString()));
     auto positions=settings.value("positions").toMap();

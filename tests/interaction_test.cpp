@@ -463,16 +463,21 @@ private slots:
             QVERIFY2(fullyVisible(),qPrintable(QString::number(width)));
             QCOMPARE(w->width(),width);
             QVERIFY(clip->width()>=102);
+            if (width==645) QVERIFY(clip->width()>=tabs->tabRect(0).width()*2);
             QVERIFY(all->parentWidget()->rect().contains(all->geometry()));
+            QCOMPARE(all->text(),QString::number(tabs->count()));
+            QCOMPARE(all->toolButtonStyle(),Qt::ToolButtonTextBesideIcon);
         }
         QTest::mouseClick(all,Qt::LeftButton);
-        auto *list=w->findChild<QMenu *>("tabList");
+        auto *list=w->findChild<Dialog *>("tabList");
         QTRY_VERIFY(list && list->isVisible());
-        QCOMPARE(list->actions().size(),tabs->count());
-        QVERIFY(list->actions().first()->isChecked());
-        auto *last=list->actions().last();
-        list->hide();
-        last->trigger();
+        auto *rows=list->findChild<QListWidget *>("openTabs");
+        QVERIFY(rows);
+        QCOMPARE(rows->count(),tabs->count());
+        QCOMPARE(rows->currentRow(),0);
+        rows->scrollToItem(rows->item(8));
+        QTest::mouseClick(rows->viewport(),Qt::LeftButton,{},rows->visualItemRect(rows->item(8)).center());
+        QVERIFY(!list->isVisible());
         QCOMPARE(tabs->currentIndex(),8);
         QTRY_VERIFY(fullyVisible());
         while (tabs->count()>1) run("close");
@@ -713,6 +718,25 @@ private slots:
         w->resize(1190,720);
         QTRY_VERIFY(side->isVisible());
         QCOMPARE(side->width(),initial);
+    }
+
+    void firstLineKeepsItsMargin()
+    {
+        editor->load(chapters(30));
+        editor->moveCursor(QTextCursor::End);
+        QVERIFY(editor->verticalScrollBar()->value()>0);
+        editor->moveCursor(QTextCursor::Start);
+        run("split");
+        QTRY_VERIFY(preview->sourceAnchors().size()>20);
+        QCOMPARE(editor->verticalScrollBar()->value(),0);
+        QCOMPARE(preview->verticalScrollBar()->value(),0);
+        QVERIFY(editor->cursorRect().top()>=20);
+        editor->moveCursor(QTextCursor::End);
+        QTest::keySequence(editor,QKeySequence::MoveToStartOfDocument);
+        QVERIFY(editor->textCursor().atStart());
+        QCOMPARE(editor->verticalScrollBar()->value(),0);
+        run("edit");
+        QCOMPARE(editor->verticalScrollBar()->value(),0);
     }
 
     void splitSyncAndPreviewRoundTrip()

@@ -32,6 +32,7 @@ public:
     bool hasPendingFigures() const { return pendingFigures; }
     const Manuscript &model() const { return book; }
     int lineAt(qreal y) const;
+    static int wrappedLineAt(const QTextLayout &layout,qreal localY);
     QRectF rectFor(int line) const;
     QRectF cardRect(const Block &block) const;
     QRectF cellRect(const Block &block, int row, int column) const;
@@ -52,7 +53,7 @@ protected:
 private:
     bool editingRule(int line) const;
     struct Row {
-        qreal y = 0, height = 0, x = 0, markerWidth = 0;
+        qreal y = 0, height = 0, x = 0, markerWidth = 0, extent = 0;
         int skip = 0;
         CodeState continuation = CodeState::None;
     };
@@ -92,6 +93,7 @@ private:
     int activeLine = -1;
     int padding = 0;
     qreal pageWidth = 640;
+    qreal laidOutWidth = 0;
     QString language;
     bool visual = true;
     bool focus = false;

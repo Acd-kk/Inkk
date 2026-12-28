@@ -7,6 +7,7 @@
 
 namespace inkk {
 class PaperLayout;
+class SourceGutter;
 
 class MarkdownEditor final : public QTextEdit
 {
@@ -86,6 +87,8 @@ private:
     QString linkAt(QPointF position) const;
     QRect handleRect(int line) const;
     PaperLayout *paper = nullptr;
+    SourceGutter *numbers = nullptr;
+    QMetaObject::Connection lineCountConnection;
     WritingStyle style;
     QString directory;
     QString language; // Empty for Markdown, including its source view.

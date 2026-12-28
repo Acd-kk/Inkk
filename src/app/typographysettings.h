@@ -3,6 +3,7 @@
 #include <QWidget>
 
 class QBoxLayout;
+class QCheckBox;
 class QLabel;
 class QSettings;
 
@@ -16,7 +17,7 @@ class TypographySettings final : public QWidget
 {
     Q_OBJECT
 public:
-    TypographySettings(const QSettings &settings,const WritingStyle &style);
+    TypographySettings(const QSettings &settings,const WritingStyle &style,QCheckBox *indentParagraphs);
     void save(QSettings &settings) const;
 protected:
     void resizeEvent(QResizeEvent *event) override;

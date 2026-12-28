@@ -1,4 +1,5 @@
 #include "workspacetree.h"
+#include "appearance.h"
 
 #include <QHoverEvent>
 #include <QMouseEvent>
@@ -13,8 +14,8 @@ WorkspaceTree::WorkspaceTree(const Theme &theme) : colors(theme)
     setHeaderHidden(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    setIconSize({16,16});
-    setIndentation(16);
+    setIconSize({18,18});
+    setIndentation(17);
     setRootIsDecorated(false);
     setMinimumHeight(54);
     setTextElideMode(Qt::ElideMiddle);
@@ -70,12 +71,30 @@ void WorkspaceTree::drawRow(QPainter *p,const QStyleOptionViewItem &option,const
     if (selected || (hoverY>=0 && hoverY>=option.rect.top() && hoverY<=option.rect.bottom())) {
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
-        p->setPen(Qt::NoPen);
-        p->setBrush(selected ? colors.tint : colors.hover);
-        p->drawRoundedRect(option.rect.adjusted(0,1,0,-1),5,5);
+        const auto area=QRectF(option.rect).adjusted(.5,1.5,-.5,-1.5);
+        if (selected) {
+            const auto face=colors.dark ? colors.tint : colors.paper;
+            p->setPen(QPen(colors.mix(face,colors.accent,colors.dark ? .23 : .16),1));
+            p->setBrush(face);
+        } else {
+            p->setPen(Qt::NoPen);
+            p->setBrush(colors.hover);
+        }
+        p->drawRoundedRect(area,7,7);
         p->restore();
     }
-    QTreeWidget::drawRow(p,option,index);
+    if (!index.data(Pinned).toBool()) {
+        QTreeWidget::drawRow(p,option,index);
+        return;
+    }
+    if (pinColor!=colors.accent) {
+        pinColor=colors.accent;
+        pin=icon(Glyph::Pin,pinColor,14);
+    }
+    auto row=option;
+    row.rect.adjust(0,0,-22,0);
+    QTreeWidget::drawRow(p,row,index);
+    pin.paint(p,option.rect.right()-20,option.rect.center().y()-7,14,14);
 }
 
 void WorkspaceTree::drawBranches(QPainter *p,const QRect &rect,const QModelIndex &index) const

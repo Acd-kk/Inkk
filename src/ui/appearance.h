@@ -15,12 +15,14 @@ enum class Glyph {
     Edit, Split, Eye, Undo, Redo, Heading, Bold, Italic, Strike, Code, Link, Image,
     List, Numbered, Task, Quote, Block, Focus, ExitFocus, Check, Replace, Outline,
     Graph, Spark, Folder, Command, Table, Underline, Marker, Copy, Formula, Diagram, Download, Refresh, Microphone,
-    Menu, Back, Forward, NotePlus, Chat, Word, Pdf, Archive, Slide, File, External
+    Menu, Back, Forward, NotePlus, Chat, Word, Pdf, Archive, Slide, File, External,
+    Grid, Sort, Pin, Rows
 };
 
 void installInterfaceStyle();
-QIcon icon(Glyph glyph, const QColor &color, int size = 18);
-QIcon folderIcon(const Theme &colors, int size);
+QIcon icon(Glyph glyph, const QColor &color, int size = 18, const QColor &selected = {});
+QColor folderTone(QStringView name);
+QIcon folderIcon(const Theme &colors, const QColor &tone, int size);
 QToolButton *toolButton(Glyph glyph, const QString &hint, int size = 18);
 void setGlyph(QToolButton *button, Glyph glyph);
 void addDivider(QBoxLayout *row);

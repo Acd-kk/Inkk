@@ -2,6 +2,7 @@
 target_include_directories(inkk_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_sources(inkk_core PRIVATE
     app/actions.cpp
+    app/browser.cpp
     app/drawer.cpp
     app/fileactions.cpp
     app/fileopenevents.cpp
@@ -18,6 +19,8 @@ target_sources(inkk_core PRIVATE
     app/publishdialog.cpp
     app/shortcutsettings.cpp
     app/shortcutsettings.h
+    app/tabactions.cpp
+    app/tablist.cpp
     app/typographysettings.cpp
     app/typographysettings.h
     app/upload.cpp
@@ -51,6 +54,8 @@ target_sources(inkk_core PRIVATE
     editor/markdowneditor.h
     editor/paperlayout.cpp
     editor/paperlayout.h
+    editor/sourcegutter.cpp
+    editor/sourcegutter.h
     editor/tableeditor.cpp
     editor/tablehandles.cpp
 
@@ -102,15 +107,25 @@ target_sources(inkk_core PRIVATE
     ui/appearance.h
     ui/dialog.cpp
     ui/dialog.h
+    ui/documenttabs.cpp
+    ui/documenttabs.h
     ui/formcontrols.cpp
     ui/formcontrols.h
     ui/fontpicker.cpp
     ui/fontpicker.h
+    ui/foldertrail.cpp
+    ui/foldertrail.h
+    ui/folderview.cpp
+    ui/folderview.h
+    ui/workspacebrowser.cpp
+    ui/workspacebrowser.h
     ui/menustyle.cpp
     ui/resultdelegate.cpp
     ui/resultdelegate.h
     ui/searchbar.cpp
     ui/searchbar.h
+    ui/sidebarsurface.cpp
+    ui/sidebarsurface.h
     ui/shortcuts.h
     ui/theme.cpp
     ui/theme.h
@@ -118,9 +133,13 @@ target_sources(inkk_core PRIVATE
     ui/workspacetree.h
 
     workspace/graph.cpp
+    workspace/folderlisting.cpp
+    workspace/folderlisting.h
     workspace/graph.h
     workspace/notelinks.cpp
     workspace/notelinks.h
     workspace/workspaceindex.cpp
     workspace/workspaceindex.h
+    workspace/workspacewatcher.cpp
+    workspace/workspacewatcher.h
 )

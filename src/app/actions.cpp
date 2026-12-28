@@ -9,6 +9,7 @@
 #include "ui/searchbar.h"
 #include "ui/shortcuts.h"
 #include "ui/workspacetree.h"
+#include "ui/workspacebrowser.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -44,10 +45,21 @@ void MainWindow::registerActions()
         a->setProperty("default",shortcut);
         a->setShortcut(QKeySequence::fromString(settings.value("keys/"+key,shortcut).toString()));
         addAction(a);
+        connect(a,&QAction::triggered,this,[this,a] {
+            // Menus and the command palette can trigger an editor-only action
+            // even when its shortcut is inactive.
+            if (browsing() && a->property("documentEdit").toBool()) focusWriting();
+        });
         connect(a,&QAction::triggered,this,run);
         action.insert(key,a);
         commands.append(a);
         return a;
+    };
+    const auto document=[&](QString key,QString title,QString shortcut,auto run) {
+        return add(key,title,shortcut,[this,run]{
+            if (browsing()) focusWriting();
+            run();
+        });
     };
     auto toggle = [&](QString key,QString title,QString shortcut,bool enabled = false) {
         auto *a = add(key,title,shortcut,[this,key](bool on) {
@@ -62,7 +74,7 @@ void MainWindow::registerActions()
         a->setCheckable(true);
         a->setChecked(settings.value(key,enabled).toBool());
     };
-    add("new",tr("新建文档"),"Ctrl+N",[this]{ newDocument(); });
+    add("new",tr("新建文档"),"Ctrl+N",[this]{ newDocument(browsing() ? browser->directory() : QString{}); });
     add("newWindow",tr("新建窗口"),"Ctrl+Shift+N",[]{
         QStringList arguments{"--new"};
         if (QCoreApplication::instance()->property("inkkDemo").toBool()) arguments.prepend("--demo");
@@ -70,12 +82,23 @@ void MainWindow::registerActions()
     });
     add("open",tr("打开文件…"),"Ctrl+O",[this]{ openDialog(); });
     add("folder",tr("打开文件夹…"),"Ctrl+Shift+O",[this]{ openFolder(); });
+    auto *browse=add("browse",tr("文件夹概览"),"Ctrl+Shift+B",[this]{
+        if (browsing()) focusWriting();
+        else browseFolder(browser->directory().isEmpty() ? workspace.path() : browser->directory());
+    });
+    browse->setCheckable(true);
+    browse->setEnabled(false);
     add("newFolder",tr("新建文件夹…"),{},[this]{
-        const auto base=workspace.path().isEmpty() ? active->directory() : workspace.path();
+        const auto base=browsing() ? browser->directory() : workspace.path().isEmpty() ? active->directory() : workspace.path();
         if (!base.isEmpty()) createFolder(base);
         else openFolder();
     });
     add("rename",tr("重命名…"),"F2",[this] {
+        if (browsing() && !documents->hasFocus()) {
+            const auto path=browser->currentPath();
+            if (!path.isEmpty()) renameEntry(path);
+            return;
+        }
         if (documents->hasFocus() && documents->currentItem()) {
             const auto *item=documents->currentItem();
             const auto type=item->data(0,Qt::UserRole).toString();
@@ -94,12 +117,19 @@ void MainWindow::registerActions()
         if (active && !active->path.isEmpty()) renameEntry(active->path);
         else save(true);
     });
-    add("save",tr("保存"),"Ctrl+S",[this]{ save(); });
-    add("saveAs",tr("另存为…"),"Ctrl+Shift+S",[this]{ save(true); });
-    add("export",tr("导出文稿…"),"Ctrl+Shift+E",[this]{ publish(); });
+    document("save",tr("保存"),"Ctrl+S",[this]{ save(); });
+    document("saveAs",tr("另存为…"),"Ctrl+Shift+S",[this]{ save(true); });
+    document("export",tr("导出文稿…"),"Ctrl+Shift+E",[this]{ publish(); });
     for (const auto &ext : QStringList{"pdf","docx","html","png"})
-        add("export."+ext,tr("导出 %1…").arg(ext.toUpper()),{},[this,ext]{ publish(ext); });
-    add("close",tr("关闭标签页"),"Ctrl+W",[this]{ closeTab(tabs->currentIndex()); });
+        document("export."+ext,tr("导出 %1…").arg(ext.toUpper()),{},[this,ext]{ publish(ext); });
+    add("close",tr("关闭标签页"),"Ctrl+W",[this]{
+        if (browsing()) focusWriting();
+        else closeTab(tabs->currentIndex());
+    });
+    document("closeSaved",tr("关闭已保存的标签页"),{},[this]{ closeSaved(); });
+    document("closeAll",tr("关闭全部标签页"),"Ctrl+Shift+W",[this]{ closeNotes(notes); });
+    add("reopenTab",tr("重新打开关闭的标签页"),"Ctrl+Shift+T",[this]{ reopenTab(); })->setEnabled(false);
+    add("allTabs",tr("所有标签页"),{},[this]{ showTabList(); });
     add("back",tr("后退"),shortcuts::back,[this]{navigate(-1);})->setEnabled(false);
     add("forward",tr("前进"),shortcuts::forward,[this]{navigate(1);})->setEnabled(false);
     add("nextTab",tr("下一个标签页"),shortcuts::nextTab,[this]{ switchTab((tabs->currentIndex()+1)%notes.size()); });
@@ -107,7 +137,6 @@ void MainWindow::registerActions()
         switchTab((tabs->currentIndex()+notes.size()-1)%notes.size());
     });
     add("closeFolder",tr("关闭工作区"),{},[this] {
-        if (!watcher.directories().isEmpty()) watcher.removePaths(watcher.directories());
         workspace.open({});
     });
     add("refresh",tr("刷新工作区"),"F5",[this]{ workspace.rebuild(); checkDisk(); });
@@ -116,6 +145,8 @@ void MainWindow::registerActions()
         settings.remove("recent");
         settings.remove("recentFolders");
         settings.remove("positions");
+        closedTabs.clear();
+        action["reopenTab"]->setEnabled(false);
         populateDocuments();
     });
     add("quick",tr("快速打开"),"Ctrl+P",[this]{ paletteDialog(false); });
@@ -125,7 +156,7 @@ void MainWindow::registerActions()
     add("rewrite",tr("审阅与改稿"),"Ctrl+Shift+K",[this]{showAssistant(true);});
     add("assistantConfig",tr("模型服务设置…"),{},[this]{assistant->configure();});
     add("palette",tr("命令面板"),"Ctrl+Shift+P",[this]{ paletteDialog(true); });
-    add("find",tr("查找"),"Ctrl+F",[this]{ findText(); });
+    add("find",tr("查找"),"Ctrl+F",[this]{ if (browsing()) browser->find(); else findText(); });
     add("findNext",tr("查找下一处"),"F3",[this]{
         if (search->isHidden()) findText();
         else search->step(false);
@@ -141,12 +172,13 @@ void MainWindow::registerActions()
     add("split",tr("分栏视图"),"Ctrl+2",[this]{ switchView(Split); });
     add("preview",tr("阅读视图"),"Ctrl+3",[this]{ switchView(Preview); });
     add("source",tr("源码视图"),"Ctrl+Shift+M",[this]{ switchView(view == Source ? Edit : Source); });
+    toggle("wrapSource",tr("源码自动换行"),"Alt+Z",true);
     add("panel",tr("侧栏"),"Ctrl+Shift+L",[this]{ togglePanel(); });
     add("panelAlt",tr("切换左侧文件栏"),"Ctrl+\\",[this]{ togglePanel(); });
     add("files",tr("文件列表"),"Ctrl+Shift+1",[this]{showSidebar(0);});
     add("outline",tr("文档大纲"),"Ctrl+Shift+2",[this]{showSidebar(1);});
     add("links",tr("文档链接"),"Ctrl+Shift+3",[this]{showSidebar(2);});
-    add("jumpHeading",tr("跳转到章节"),"Ctrl+G",[this]{quickOutline();});
+    document("jumpHeading",tr("跳转到章节"),"Ctrl+G",[this]{quickOutline();});
     toggle("toolbar",tr("格式工具栏"),{});
     toggle("paragraph",tr("段落聚焦"),"F8");
     toggle("typewriter",tr("打字机模式"),"F9");
@@ -225,6 +257,10 @@ void MainWindow::createMenus()
     recent->setToolTipsVisible(true);
     connect(recent,&QMenu::aboutToShow,this,[this,recent] {
         recent->clear();
+        if (action["reopenTab"]->isEnabled()) {
+            recent->addAction(action["reopenTab"]);
+            recent->addSeparator();
+        }
         const auto names = settings.value("recent").toStringList();
         if (names.isEmpty()) {
             recent->addAction(tr("暂无最近文档"))->setEnabled(false);
@@ -266,7 +302,7 @@ void MainWindow::createMenus()
     entries(submenu(formatMenu,"headingMenu",tr("段落样式")),"body h1 h2 h3 h4 h5 h6");
     entries(formatMenu,"bullet number task quote codeBlock rule");
     auto *views=submenu(moreMenu,"viewMenu",tr("视图"));
-    entries(views,"edit source split preview - panel files outline links jumpHeading toolbar - paragraph typewriter focus -");
+    entries(views,"edit source split preview wrapSource - panel browse files outline links jumpHeading toolbar - paragraph typewriter focus -");
     entries(submenu(views,"sizeMenu",tr("字号")),"larger smaller resetSize");
     entries(views,"theme");
     auto *viewActions = new QActionGroup(this);
@@ -287,7 +323,7 @@ void MainWindow::createMenus()
     // own top-level menus, sharing actions and any user-recorded shortcuts.
     if (QGuiApplication::platformName()!="cocoa") return;
     auto *file=menuBar()->addMenu(tr("文件"));
-    entries(file,"new newWindow - open folder quick - save saveAs rename export - drafts close");
+    entries(file,"new newWindow - open folder quick - save saveAs rename export - drafts reopenTab close closeAll");
     action["preferences"]->setMenuRole(QAction::PreferencesRole);
     file->addAction(action["preferences"]);
     auto *quit=file->addAction(Desktop::tr("退出 Inkk"),QKeySequence::Quit,this,&MainWindow::quitApplication);
@@ -321,7 +357,7 @@ void MainWindow::createMenus()
     entries(edit,"- find replace findNext findPrevious fullSearch - palette");
     entries(menuBar()->addMenu(tr("插入")),"insert link image upload imageHost");
     entries(menuBar()->addMenu(tr("格式")),"bold italic underline strike highlight code - body h1 h2 h3 h4 h5 h6 - bullet number task quote codeBlock rule");
-    entries(menuBar()->addMenu(tr("视图")),"edit source split preview - panel files outline links jumpHeading toolbar graph - paragraph typewriter focus - larger smaller resetSize theme");
+    entries(menuBar()->addMenu(tr("视图")),"edit source split preview wrapSource - panel files outline links jumpHeading toolbar graph - paragraph typewriter focus - larger smaller resetSize theme");
     entries(menuBar()->addMenu(tr("写作助手")),"assistant rewrite - assistantConfig");
     menuBar()->addMenu(tr("帮助"))->addActions(help->actions());
 }

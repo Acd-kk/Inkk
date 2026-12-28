@@ -4,6 +4,7 @@
 #include "integrations/traymenu.h"
 #include "ui/appearance.h"
 #include "ui/dialog.h"
+#include "ui/sidebarsurface.h"
 #include "testdesktop.h"
 
 #include <QAction>
@@ -171,6 +172,49 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(!QApplication::activePopupWidget(),350);
             QCOMPARE(choice->currentIndex(),lang);
         });
+    }
+
+    void previewBeforeSaving()
+    {
+        auto *actual=window->findChild<QWidget *>("sidebar");
+        QVERIFY(actual && actual->isVisible());
+        const auto edge=[&]{return actual->grab(QRect(0,0,3,actual->height())).toImage();};
+        const auto original=edge();
+        const auto choose=[&](Dialog *box){
+            auto *background=box->findChild<QWidget *>("scenePreview");
+            auto *plain=box->findChild<QPushButton *>("sidebarScene0");
+            auto *mountains=box->findChild<QPushButton *>("sidebarScene1");
+            auto *pages=box->findChild<QListWidget *>("settingsPages");
+            QVERIFY(background && plain && mountains && pages);
+            QVERIFY(mountains->isChecked());
+            const auto rect=QRect(20,background->height()-48,60,30);
+            const auto before=background->grab(rect).toImage();
+            plain->click();
+            QVERIFY(plain->isChecked());
+            QVERIFY(background->grab(rect).toImage()!=before);
+            pages->setCurrentRow(2);
+            auto *indent=box->findChild<QCheckBox *>("option.indentParagraphs");
+            auto *sample=box->findChild<QWidget *>("typeSample");
+            QVERIFY(indent && sample && !indent->isChecked());
+            QCoreApplication::processEvents();
+            const auto body=sample->grab().toImage();
+            indent->click();
+            QVERIFY(sample->grab().toImage()!=body);
+        };
+        open(0,[&](Dialog *box){
+            choose(box);
+            box->findChild<QPushButton *>("dialogCancel")->click();
+        });
+        QVERIFY(!QSettings().contains("sidebarScene"));
+        QVERIFY(!QSettings().value("indentParagraphs").toBool());
+        QCOMPARE(edge(),original);
+        open(0,[&](Dialog *box){
+            choose(box);
+            box->findChild<QPushButton *>("dialogPrimary")->click();
+        });
+        QCOMPARE(QSettings().value("sidebarScene").toInt(),int(SidebarSurface::Plain));
+        QVERIFY(QSettings().value("indentParagraphs").toBool());
+        QVERIFY(edge()!=original);
     }
 
     void adjustTypography()

@@ -4,6 +4,10 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <thread>
+#endif
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
 #endif
@@ -15,6 +19,44 @@ class DocumentIoTest : public QObject
     Q_OBJECT
 
 private slots:
+#ifdef Q_OS_WIN
+    void transientReplaceLock()
+    {
+        QTemporaryDir dir;
+        const auto path=dir.filePath("locked.md");
+        const auto native=QDir::toNativeSeparators(path);
+        auto denyReplacement=[&]{
+            return CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,
+                               FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,0,nullptr);
+        };
+        TextFile doc{"initial"};
+        QString error;
+        QVERIFY2(writeFile(path,doc,error),qPrintable(error));
+        doc.text="edited";
+        auto handle=denyReplacement();
+        QVERIFY(handle!=INVALID_HANDLE_VALUE);
+        std::jthread release([handle]{
+            QThread::msleep(14);
+            CloseHandle(handle);
+        });
+        QVERIFY2(writeFile(path,doc,error),qPrintable(error));
+        release.join();
+        TextFile read;
+        QVERIFY(readFile(path,read,error));
+        QCOMPARE(read.text,doc.text);
+        const auto digest=doc.digest;
+        handle=denyReplacement();
+        QVERIFY(handle!=INVALID_HANDLE_VALUE);
+        doc.text="still editing";
+        const bool written=writeFile(path,doc,error);
+        CloseHandle(handle);
+        QVERIFY(!written && !error.isEmpty());
+        QCOMPARE(digest,doc.digest);
+        QVERIFY(readFile(path,read,error));
+        QCOMPARE(read.text,"edited");
+    }
+#endif
+
 #ifdef Q_OS_UNIX
     void rejectNamedPipe()
     {

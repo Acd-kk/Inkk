@@ -9,6 +9,7 @@ class WorkspaceTree final : public QTreeWidget
 {
     Q_OBJECT
 public:
+    static constexpr int Pinned = Qt::UserRole+5;
     explicit WorkspaceTree(const Theme &theme);
     bool deferRefresh();
 
@@ -23,6 +24,8 @@ protected:
 
 private:
     const Theme &colors;
+    mutable QIcon pin;
+    mutable QColor pinColor;
     int hoverY = -1;
     bool folderPressed = false;
     bool refreshPending = false;

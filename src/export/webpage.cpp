@@ -1,5 +1,6 @@
 #include "render/publication.h"
 #include "render/textstyle.h"
+#include "render/pagemetrics.h"
 #include <QCryptographicHash>
 
 namespace inkk {
@@ -231,7 +232,11 @@ QString webPage(const Publication &pub,bool toc)
         case Kind::Footnote:
             body += "<p class=\"footnote\" id=\""+id+"\">["+escaped(b.info)+"] "+text+"</p>";
             break;
-        case Kind::Text: body += QString(part.spaced ? "<p class=\"gap\">" : "<p>")+text+"</p>"; break;
+        case Kind::Text:
+            body+=part.spaced ? "<p class=\"gap\"" : "<p";
+            if (page::indented(pub.style,b,part.text)) body+=" style=\"text-indent:2em\"";
+            body+=">"+text+"</p>";
+            break;
         }
         body += '\n';
     }

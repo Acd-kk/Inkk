@@ -3,6 +3,8 @@
 #include "preview/markdownpreview.h"
 #include "ui/appearance.h"
 
+#include <QApplication>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QSizeGrip>
@@ -48,6 +50,11 @@ void updateFocusExit(QToolButton *exit,QObject *target,QEvent *event)
 
 bool MainWindow::eventFilter(QObject *obj,QEvent *event)
 {
+#if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
+    if (event->type()==QEvent::ApplicationPaletteChange && (obj==qApp || obj==this) &&
+        active && settings.value("followSystem").toBool() && dark!=systemUsesDarkTheme())
+        updateAppearance();
+#endif
 #ifdef Q_OS_WIN
     if (obj==this && (event->type()==QEvent::WinIdChange || event->type()==QEvent::Show))
         updateWindowFrame();
@@ -114,7 +121,7 @@ bool MainWindow::eventFilter(QObject *obj,QEvent *event)
     }
     if (obj==overlayShade && event->type()==QEvent::MouseButtonPress) {
         if (floatingDrawer) showDrawer(nullptr);
-        if (floating) focusWriting();
+        if (floating) focusPage();
         return true;
     }
     if (floatingDrawer && event->type()==QEvent::MouseButtonPress) {
@@ -237,7 +244,8 @@ bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *res
     if (!focused && topBar && topBar->geometry().contains(p)) {
         auto *target = childAt(p);
         const bool tab = target==tabs && tabs->tabAt(tabs->mapFrom(this,p))>=0;
-        if (!tab && !qobject_cast<QAbstractButton *>(target)) *result = HTCAPTION;
+        if (!tab && !qobject_cast<QAbstractButton *>(target) && !qobject_cast<QLineEdit *>(target))
+            *result = HTCAPTION;
     }
     return true;
 }

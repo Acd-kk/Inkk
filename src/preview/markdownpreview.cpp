@@ -420,7 +420,12 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
         r.translate(0,-verticalScrollBar()->value());
         if (r.top()>viewport()->height()) break;
         const auto f = b.blockFormat();
-        if (f.boolProperty(page::horizontalRule)) {
+        if (f.hasProperty(page::taskChecked) && b.layout()->lineCount()) {
+            const auto line=b.layout()->lineAt(0);
+            const qreal middle=r.top()+line.y()+line.height()/2;
+            const auto box=page::taskBounds(r.left()+f.leftMargin(),middle,style.size);
+            page::drawTask(p,box,f.boolProperty(page::taskChecked),style.colors);
+        } else if (f.boolProperty(page::horizontalRule)) {
             page::drawRule(p,QRectF(0,r.top(),viewport()->width(),r.height()),style.colors.border);
         } else if (f.hasProperty(QTextFormat::BlockCodeLanguage)) {
             p.setBrush(style.colors.card);

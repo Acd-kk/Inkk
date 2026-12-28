@@ -1,12 +1,13 @@
 #include "mainwindow.h"
 #include "documents/guides.h"
-#include "ui/appearance.h"
+#include "ui/documenttabs.h"
 #include "ui/shortcuts.h"
 #include "integrations/desktop.h"
 #include "editor/markdowneditor.h"
 #include "editor/linkpopup.h"
 #include "preview/markdownpreview.h"
 #include "ui/searchbar.h"
+#include "ui/workspacebrowser.h"
 #include "ui/dialog.h"
 
 #include <QApplication>
@@ -20,8 +21,6 @@
 #include <QImageReader>
 #include <QLabel>
 #include <QListWidget>
-#include <QMenu>
-#include <QPainter>
 #include <QMimeData>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -29,42 +28,12 @@
 #include <QScrollBar>
 #include <QStandardPaths>
 #include <QTabBar>
-#include <QToolButton>
 #include <QUrl>
 #include <QUuid>
 #include <QVBoxLayout>
 
 namespace inkk {
 namespace {
-class TabCloseButton final : public QToolButton
-{
-public:
-    explicit TabCloseButton(QString title)
-    {
-        setObjectName("tabClose");
-        setAccessibleName(title);
-        setToolTip(title);
-        setCursor(Qt::PointingHandCursor);
-        setFocusPolicy(Qt::TabFocus);
-        setIconSize({13,13});
-        setFixedSize(21,21);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *event) override
-    {
-        if (!property("dirty").toBool() || underMouse() || hasFocus()) {
-            QToolButton::paintEvent(event);
-            return;
-        }
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(window()->property("accentColor").value<QColor>());
-        painter.drawEllipse(QRectF(7,7,7,7));
-    }
-};
-
 QStringList localUrls(const QMimeData *data, bool allowImages)
 {
     QStringList paths;
@@ -93,13 +62,21 @@ void MainWindow::resumeSession()
     }
 }
 
+bool MainWindow::pristineLanding() const
+{
+    return !started && notes.size()==1 && active && !active->dirty() && active->path.isEmpty()
+        && !active->doc->isUndoAvailable() && !active->doc->isRedoAvailable()
+        && (active->guide==0 || active->doc->isEmpty());
+}
+
 void MainWindow::newDocument(const QString &home)
 {
     Note note;
     note.home = home.isEmpty() ? workspace.path() : home;
-    if (active && active->guide < 0) started = true;
+    if (active && active->guide < 0 && !browsing()) started = true;
     QStringList titles;
-    for (const auto &n : notes) titles << n->title();
+    if (!pristineLanding())
+        for (const auto &n : notes) titles << n->title();
     int i = 1;
     while (titles.contains(note.title()) ||
            (!note.home.isEmpty() && QFileInfo::exists(QDir(note.home).filePath(note.title()))))
@@ -109,7 +86,8 @@ void MainWindow::newDocument(const QString &home)
 
 void MainWindow::openDialog()
 {
-    const auto directory = active && !active->directory().isEmpty() ? active->directory() : workspace.path();
+    const auto directory = browsing() ? browser->directory() :
+        active && !active->directory().isEmpty() ? active->directory() : workspace.path();
     const auto names = QFileDialog::getOpenFileNames(this, tr("打开文档"), directory,
         tr("所有文件 (*);;Markdown 文档 (*.md *.markdown *.mdx *.mkd *.mdown *.mkdn *.mdwn *.qmd *.rmd);;文本文件 (*.txt *.log *.csv *.json *.xml *.yaml *.yml *.toml *.ini)"));
     for (const auto &name : names) openPath(name);
@@ -136,7 +114,7 @@ void MainWindow::openExternalFile(const QString &path)
     openPath(path,settings.value("readExternal",false).toBool());
 }
 
-bool MainWindow::openPath(const QString &path, bool reading)
+bool MainWindow::openPath(const QString &path, bool reading, bool temporary)
 {
     if (path.isEmpty()) return false;
     const QFileInfo info(path);
@@ -147,6 +125,7 @@ bool MainWindow::openPath(const QString &path, bool reading)
     const auto key = fileIdentity(path);
     for (int i = 0; i < notes.size(); ++i) {
         if (fileIdentity(notes[i]->path) == key) {
+            if (!temporary) keepTab(i);
             switchTab(i);
             if (reading && view != Preview) switchView(Preview);
             return true;
@@ -172,18 +151,21 @@ bool MainWindow::openPath(const QString &path, bool reading)
     note.scroll = recent.value(1).toInt();
     note.previewScroll = recent.value(2).toInt();
     if (note.previewOnly) note.filePage=qMax(0,recent.value(3).toInt());
-    addNote(std::move(note));
+    addNote(std::move(note),false,temporary);
     rememberFile();
     return true;
 }
 
-void MainWindow::addNote(Note note, bool recovered)
+void MainWindow::addNote(Note note, bool recovered, bool temporary)
 {
     // A pristine landing page can be replaced. Never recycle a modified document.
     editor->finishCell();
-    const auto landing = !started && notes.size() == 1 && !active->dirty() && active->path.isEmpty()
-        && !active->doc->isUndoAvailable() && !active->doc->isRedoAvailable()
-        && (active->guide == 0 || active->doc->isEmpty()) ? active : nullptr;
+    auto landing = pristineLanding() ? active : nullptr;
+    if (temporary) {
+        const auto old=browsingTab.lock();
+        if (old && notes.contains(old) && !old->dirty() && !old->conflict &&
+            !old->doc->isUndoAvailable() && !old->doc->isRedoAvailable()) landing=old;
+    }
     if (!notes.isEmpty()) started = true;
     note.draftId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     note.doc = new QTextDocument(this);
@@ -191,22 +173,16 @@ void MainWindow::addNote(Note note, bool recovered)
     note.doc->setPlainText(note.file.text);
     note.doc->setModified(recovered);
     auto added = std::make_shared<Note>(std::move(note));
-    notes.append(added);
-    {
-        QSignalBlocker block(tabs);
-        const int index = tabs->addTab(QString(added->title()).replace("&","&&"));
-        auto *close = new TabCloseButton(tr("关闭标签页"));
-        tabs->setTabButton(index,QTabBar::RightSide,close);
-        setGlyph(close,Glyph::Close);
-        connect(close,&QToolButton::clicked,this,[this,close] {
-            for (int i=0;i<tabs->count();++i) {
-                if (tabs->tabButton(i,QTabBar::RightSide) == close) {
-                    closeTab(i);
-                    break;
-                }
-            }
+    if (temporary) browsingTab=added;
+    if (!added->path.isEmpty() || added->guide>=0) {
+        closedTabs.removeIf([&](const ClosedTab &tab){
+            return !added->path.isEmpty() ? tab.path.compare(added->path,pathCase)==0
+                                          : tab.guide==added->guide;
         });
+        action["reopenTab"]->setEnabled(!closedTabs.isEmpty());
     }
+    notes.append(added);
+    tabStrip->addDocument(added->draftId,added->title(),tr("关闭标签页"));
     connect(added->doc, &QTextDocument::modificationChanged, this, [this] {
         if (loading) return;
         updateTitle();
@@ -218,9 +194,11 @@ void MainWindow::addNote(Note note, bool recovered)
     if (!added->path.isEmpty()) watcher.addPath(added->path);
     switchTab(notes.size() - 1);
     if (landing) {
-        QSignalBlocker block(tabs);
-        tabs->removeTab(0);
-        notes.removeFirst();
+        const int index=notes.indexOf(landing);
+        if (!landing->path.isEmpty()) watcher.removePath(landing->path);
+        tabStrip->removeDocument(index);
+        notes.removeAt(index);
+        if (index!=tabs->currentIndex()) tabs->moveTab(tabs->currentIndex(),index);
         landing->doc->deleteLater();
         updateHistory();
         updateTitle();
@@ -234,6 +212,7 @@ void MainWindow::storePosition()
     active->cursor = c.position();
     active->anchor = c.anchor();
     active->scroll = editor->verticalScrollBar()->value();
+    active->horizontalScroll = editor->horizontalScrollBar()->value();
     if (view==Preview || view==Split) {
         if (active->previewOnly && preview->filePath()==active->path)
             active->filePage=preview->fileContent().pageNumber;
@@ -257,7 +236,9 @@ void MainWindow::storePosition()
 void MainWindow::switchTab(int index)
 {
     if (index < 0 || index >= notes.size() || loading) return;
+    leaveBrowser();
     if (active == notes[index]) {
+        tabStrip->arrange(true);
         focusWriting();
         selectDocument();
         return;
@@ -287,6 +268,7 @@ void MainWindow::switchTab(int index)
     editor->setExtraSelections({});
     switchView(View(active->mode));
     editor->verticalScrollBar()->setValue(active->scroll);
+    editor->horizontalScrollBar()->setValue(active->horizontalScroll);
     // The preview widget is shared. Neither a selection nor a copy command
     // from one note should leak onto the same character range of another.
     QTextCursor rendered(preview->document());
@@ -392,62 +374,6 @@ bool MainWindow::confirmChanges(const QList<NotePtr> &targets)
     if (resume && (!ready || !targets.contains(front)) && front && front->dirty()
         && settings.value("autosave").toBool()) saveTimer.start();
     return ready;
-}
-
-bool MainWindow::closeTab(int index)
-{
-    return index>=0 && index<notes.size() && closeNotes({notes[index]});
-}
-
-bool MainWindow::closeNotes(const QList<NotePtr> &targets)
-{
-    if (targets.isEmpty()) return true;
-    editor->finishCell();
-    if (!confirmChanges(targets)) return false;
-    const bool switching=targets.contains(active);
-    if (switching) storePosition();
-    {
-        const QSignalBlocker block(tabs);
-        for (int i=int(notes.size())-1;i>=0;--i) {
-            const auto note=notes[i];
-            if (!targets.contains(note)) continue;
-            journal.forget(note->draftId);
-            if (!note->path.isEmpty()) watcher.removePath(note->path);
-            tabs->removeTab(i);
-            notes.removeAt(i);
-        }
-    }
-    if (switching) {
-        active.reset();
-        if (notes.isEmpty()) {
-            newDocument();
-            started = false;
-        } else switchTab(qMax(0,tabs->currentIndex()));
-    } else {
-        updateHistory();
-        updateTitle();
-    }
-    for (const auto &note : targets) note->doc->deleteLater();
-    return true;
-}
-
-void MainWindow::tabMenu(QPoint at)
-{
-    const int index = tabs->tabAt(at);
-    if (index < 0) return;
-    const auto keep = notes[index];
-    QMenu menu(this);
-    if (!keep->path.isEmpty()) addFileActions(menu,keep->path);
-    menu.addAction(tr("关闭标签页"), this, [=, this] { closeTab(notes.indexOf(keep)); });
-    menu.addAction(tr("关闭其他标签页"), this, [=, this] {
-        auto others=notes;
-        others.removeAll(keep);
-        closeNotes(others);
-    })->setEnabled(notes.size()>1);
-    menu.addAction(tr("关闭右侧标签页"), this, [=, this] {
-        closeNotes(notes.mid(notes.indexOf(keep)+1));
-    })->setEnabled(index + 1 < notes.size());
-    menu.exec(tabs->mapToGlobal(at));
 }
 
 void MainWindow::rememberFile()
@@ -569,6 +495,7 @@ bool MainWindow::save(bool saveAs, bool automatic)
     if (!n->path.isEmpty()) watcher.removePath(n->path);
     const bool wasMarkdown = n->markdown();
     n->path = QFileInfo(target).absoluteFilePath();
+    if (n==browsingTab.lock()) browsingTab.reset();
     n->guide = -1;
     n->conflict = n->automaticSaveFailed = false;
     watcher.addPath(n->path);
@@ -617,7 +544,7 @@ void MainWindow::checkDisk()
             preview->displayFile(active->path,style,active->filePage,preview->verticalScrollBar()->value(),0,0,true);
             refreshDocument();
         }
-        if (info.isFile() && !watcher.files().contains(active->path)) watcher.addPath(active->path);
+        if (info.isFile() && !watcher.watches(active->path)) watcher.addPath(active->path);
         return;
     }
     const bool changed = changedOnDisk(active->path, active->file.digest);
@@ -627,7 +554,7 @@ void MainWindow::checkDisk()
         updateNotice();
         updateTitle();
     }
-    if (QFileInfo::exists(active->path) && !watcher.files().contains(active->path))
+    if (QFileInfo::exists(active->path) && !watcher.watches(active->path))
         watcher.addPath(active->path);
 }
 
@@ -778,7 +705,7 @@ void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 void MainWindow::openDroppedPath(const QString &path)
 {
     if (QFileInfo(path).isDir() || isTextFile(path)) openPath(path);
-    else if (view!=Preview && editor->fileLanguage().isEmpty() && !QImageReader::imageFormat(path).isEmpty())
+    else if (!browsing() && view!=Preview && editor->fileLanguage().isEmpty() && !QImageReader::imageFormat(path).isEmpty())
         insertImage(path);
     else if (QFileInfo(path).isFile()) openPath(path);
 }

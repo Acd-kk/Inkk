@@ -24,6 +24,8 @@ struct WritingStyle {
     QString bodyFamily;
     QString codeFamily;
     bool lineNumbers = true;
+    bool wrapSource = true;
+    bool indentParagraphs = false;
     bool operator==(const WritingStyle &) const = default;
     QFont body(int pixels = 0) const;
     QFont mono(int pixels = 0) const;

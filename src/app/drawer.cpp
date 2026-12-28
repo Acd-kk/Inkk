@@ -110,6 +110,7 @@ void MainWindow::updateAssistant()
 
 void MainWindow::showDrawer(QWidget *panel,bool toggle)
 {
+    if (panel) leaveBrowser();
     const bool close = !panel || (toggle && !drawer->isHidden() && drawer->currentWidget()==panel);
     if (expandedGraph) expandGraph();
     if (focused) toggleFocus();

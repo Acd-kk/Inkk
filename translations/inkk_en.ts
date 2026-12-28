@@ -1488,6 +1488,102 @@ Original selection
         <translation>Close other tabs</translation>
     </message>
     <message>
+        <source>关闭左侧标签页</source>
+        <translation>Close tabs to the left</translation>
+    </message>
+    <message>
+        <source>关闭已保存的标签页</source>
+        <translation>Close saved tabs</translation>
+    </message>
+    <message>
+        <source>关闭全部标签页</source>
+        <translation>Close all tabs</translation>
+    </message>
+    <message>
+        <source>重新打开关闭的标签页</source>
+        <translation>Reopen closed tab</translation>
+    </message>
+    <message>
+        <source>没有可重新打开的文件</source>
+        <translation>No files to reopen</translation>
+    </message>
+    <message>
+        <source>搜索已打开的文件</source>
+        <translation>Search open files</translation>
+    </message>
+    <message>
+        <source>没有匹配的标签页</source>
+        <translation>No matching tabs</translation>
+    </message>
+    <message>
+        <source>源码自动换行</source>
+        <translation>Wrap lines in source view</translation>
+    </message>
+    <message>
+        <source>单击文件树时复用临时标签页</source>
+        <translation>Reuse a temporary tab for single clicks in the file tree</translation>
+    </message>
+    <message>
+        <source>保留标签页</source>
+        <translation>Keep tab open</translation>
+    </message>
+    <message>
+        <source>临时标签页，双击保留</source>
+        <translation>Temporary tab. Double-click to keep open.</translation>
+    </message>
+    <message>
+        <source>关闭所选 (%1)</source>
+        <translation>Close selected (%1)</translation>
+    </message>
+    <message>
+        <source>文件夹概览</source>
+        <translation>Folder overview</translation>
+    </message>
+    <message>
+        <source>空白启动后打开文件夹时显示概览</source>
+        <translation>Show the overview when opening a folder from a blank start</translation>
+    </message>
+    <message>
+        <source>置顶</source>
+        <translation>Pin to top</translation>
+    </message>
+    <message>
+        <source>取消置顶</source>
+        <translation>Unpin</translation>
+    </message>
+    <message>
+        <source>正文首行缩进两字</source>
+        <translation>Indent first lines by two characters</translation>
+    </message>
+    <message>
+        <source>筛选当前文件夹</source>
+        <translation>Filter current folder</translation>
+    </message>
+    <message>
+        <source>侧栏背景</source>
+        <translation>Sidebar background</translation>
+    </message>
+    <message>
+        <source>纯色</source>
+        <translation>Solid</translation>
+    </message>
+    <message>
+        <source>远山</source>
+        <translation>Hills</translation>
+    </message>
+    <message>
+        <source>图片…</source>
+        <translation>Image…</translation>
+    </message>
+    <message>
+        <source>仅在本机保留模糊色样，不保存原图</source>
+        <translation>Only a blurred colour sample is stored locally</translation>
+    </message>
+    <message>
+        <source>无法读取背景图片，请选择其他图片。</source>
+        <translation>Could not read the background. Choose another image.</translation>
+    </message>
+    <message>
         <source>关闭右侧标签页</source>
         <translation>Close tabs to the right</translation>
     </message>
@@ -2106,8 +2202,12 @@ Original selection
         <translation>Appearance</translation>
     </message>
     <message>
-        <source>界面语言（重启生效）</source>
-        <translation>Language (restart required)</translation>
+        <source>界面语言</source>
+        <translation>Language</translation>
+    </message>
+    <message>
+        <source>重启 Inkk 后应用新语言。</source>
+        <translation>Restart Inkk to use the new language.</translation>
     </message>
     <message>
         <source>浅色</source>
@@ -2969,6 +3069,109 @@ Original selection
 河面上还有薄雾，岸边的灯一盏盏熄灭。</source>
         <translation>At 6:30 the first ferry leaves the north bank.
 In the mist, the lights go out one by one.</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::WorkspaceBrowser</name>
+    <message>
+        <source>返回上一级</source>
+        <translation>Up one level</translation>
+    </message>
+    <message>
+        <source>筛选名称、标题和摘要</source>
+        <translation>Filter names, titles and excerpts</translation>
+    </message>
+    <message>
+        <source>新建</source>
+        <translation>New</translation>
+    </message>
+    <message>
+        <source>新建文档</source>
+        <translation>New document</translation>
+    </message>
+    <message>
+        <source>新建文件夹…</source>
+        <translation>New folder…</translation>
+    </message>
+    <message>
+        <source>列表视图</source>
+        <translation>List view</translation>
+    </message>
+    <message>
+        <source>排序</source>
+        <translation>Sort</translation>
+    </message>
+    <message>
+        <source>按名称</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>最近修改优先</source>
+        <translation>Last modified</translation>
+    </message>
+    <message>
+        <source>返回文档</source>
+        <translation>Return to document</translation>
+    </message>
+    <message>
+        <source>文件夹概览</source>
+        <translation>Folder overview</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>文件夹</source>
+        <translation>Folders</translation>
+    </message>
+    <message>
+        <source>文件</source>
+        <translation>Files</translation>
+    </message>
+    <message>
+        <source>已置顶</source>
+        <translation>Pinned</translation>
+    </message>
+    <message>
+        <source>按类型筛选</source>
+        <translation>Filter by type</translation>
+    </message>
+    <message>
+        <source>右键单击文件或文件夹即可置顶</source>
+        <translation>Right-click a file or folder to pin it</translation>
+    </message>
+    <message>
+        <source>没有子文件夹</source>
+        <translation>No subfolders</translation>
+    </message>
+    <message>
+        <source>没有文件</source>
+        <translation>No files</translation>
+    </message>
+    <message>
+        <source>网格视图</source>
+        <translation>Grid view</translation>
+    </message>
+    <message>
+        <source>无法读取此文件夹</source>
+        <translation>Cannot read this folder</translation>
+    </message>
+    <message>
+        <source>此文件夹为空</source>
+        <translation>This folder is empty</translation>
+    </message>
+    <message>
+        <source>没有匹配的项目</source>
+        <translation>No matching items</translation>
+    </message>
+    <message>
+        <source>%1 个项目</source>
+        <translation>%1 items</translation>
+    </message>
+    <message>
+        <source>1 个项目</source>
+        <translation>1 item</translation>
     </message>
 </context>
 </TS>

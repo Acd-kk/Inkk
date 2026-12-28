@@ -1,4 +1,5 @@
 #include "markdowneditor.h"
+#include "sourcegutter.h"
 #include "markdown/markdowncommands.h"
 #include "paperlayout.h"
 #include "render/pagemetrics.h"
@@ -37,6 +38,7 @@ MarkdownEditor::MarkdownEditor(QWidget *parent) : QTextEdit(parent)
     setMouseTracking(true);
     viewport()->setMouseTracking(true);
     style.colors = themeFor(false);
+    numbers=new SourceGutter(this);
     attach(new QTextDocument(this));
     connect(this, &QTextEdit::textChanged, this, [this] {
         gridDrag = GridDrag::None;
@@ -78,7 +80,12 @@ void MarkdownEditor::attach(QTextDocument *doc, const QString &fileLanguage)
         doc->setUndoRedoEnabled(undoEnabled);
         doc->setModified(modified);
     }
+    disconnect(lineCountConnection);
     setDocument(doc);
+    lineCountConnection=connect(doc,&QTextDocument::blockCountChanged,this,[this]{
+        if (!visual && style.lineNumbers && numbers->width()!=numbers->preferredWidth())
+            updatePage();
+    });
     updatePage();
 }
 
@@ -121,6 +128,8 @@ void MarkdownEditor::setAppearance(bool dark, int pixels)
 void MarkdownEditor::configure(const WritingStyle &next, const QString &base, bool live,
                                bool focusOn, bool centered, bool pairs, const QString &fileLanguage)
 {
+    const bool wrappingChanged=!live && !visual && style.wrapSource!=next.wrapSource;
+    const bool keepCaret=wrappingChanged && viewport()->rect().intersects(cursorRect());
     style = next;
     hovered = dragFrom = dragTo = -1;
     gripPointer = {-1,-1};
@@ -137,6 +146,7 @@ void MarkdownEditor::configure(const WritingStyle &next, const QString &base, bo
     const bool modified = document()->isModified();
     updatePage();
     document()->setModified(modified);
+    if (keepCaret) ensureCursorVisible();
     if (typewriter)
         ensureWritingPosition();
 }
@@ -157,10 +167,21 @@ void MarkdownEditor::updatePage()
     if (this->font()!=font) setFont(font);
     if (document()->defaultFont() != font)
         document()->setDefaultFont(font);
-    // Leave a gutter for the contextual block grip and a centered writing column.
-    const int gutter = visual ? page::gutter : 0;
-    const int column = visual ? page::sideMargin(width(),style.width) : qBound(10, width()/24, 36);
-    setViewportMargins(column-gutter, 0, qMax(0,column-scroll->sizeHint().width()), 0);
+    const bool wrap=visual || style.wrapSource;
+    setHorizontalScrollBarPolicy(wrap ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    if (wrap) horizontalScrollBar()->setValue(0);
+    // A fixed number column stays outside the text viewport, even on a
+    // horizontally scrolled line. The block grip lives inside the live page.
+    const bool showNumbers=!visual && style.lineNumbers;
+    const int gutter=showNumbers ? numbers->preferredWidth() : 0;
+    const int column=visual ? page::sideMargin(width(),style.width) : qBound(12,width()/40,26);
+    const int left=visual ? column-page::gutter : showNumbers ? gutter+12 : column;
+    setViewportMargins(left,0,qMax(0,column-scroll->sizeHint().width()),0);
+    numbers->setVisible(showNumbers);
+    if (showNumbers) {
+        numbers->setGeometry(0,viewport()->y(),gutter,viewport()->height());
+        numbers->update();
+    }
     const int pad = typewriter ? qMax(20, viewport()->height()/2-style.size)
                               : visual ? page::verticalMargin(height()) : page::sourcePadding;
     paper->configure(style, directory, visual, focusParagraph, pad,viewport()->width(),language);
@@ -537,6 +558,12 @@ void MarkdownEditor::inputMethodEvent(QInputMethodEvent *event)
 
 void MarkdownEditor::keyPressEvent(QKeyEvent *event)
 {
+    if (!typewriter && (event->matches(QKeySequence::MoveToStartOfDocument) ||
+                        event->matches(QKeySequence::SelectStartOfDocument))) {
+        QTextEdit::keyPressEvent(event);
+        if (textCursor().atStart()) verticalScrollBar()->setValue(0);
+        return;
+    }
     if (!language.isEmpty()) {
         if (!isReadOnly() && (event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter) &&
             event->modifiers()==Qt::ShiftModifier)
@@ -664,7 +691,7 @@ void MarkdownEditor::paintEvent(QPaintEvent *event)
     QTextEdit::paintEvent(event);
     QPainter p(viewport());
     const auto &t = style.colors;
-    if (document()->isEmpty() && textCursor().block().layout()->preeditAreaText().isEmpty()) {
+    if (visual && document()->isEmpty() && textCursor().block().layout()->preeditAreaText().isEmpty()) {
         p.setPen(t.muted);
         p.setFont(style.body());
         auto rect = cursorRect();

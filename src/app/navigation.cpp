@@ -7,6 +7,7 @@
 #include "ui/dialog.h"
 #include "ui/resultdelegate.h"
 #include "ui/workspacetree.h"
+#include "ui/workspacebrowser.h"
 #include "workspace/notelinks.h"
 
 #include <QApplication>
@@ -60,14 +61,17 @@ void MainWindow::openFolder(const QString &path)
     recent.removeAll(folder);
     recent.prepend(folder);
     settings.setValue("recentFolders",recent.mid(0,20));
-    if (!watcher.directories().isEmpty()) watcher.removePaths(watcher.directories());
-    watcher.addPath(folder);
+    const bool changed=workspace.path()!=folder;
+    const bool overview=browsing() || (pristineLanding() && active->doc->isEmpty() &&
+                                      settings.value("overviewOnOpen",true).toBool());
+    if (changed) browser->reset();
     workspace.open(folder);
     showSidebar(0,isVisible());
     if (!isVisible()) panelVisible = true;
     if (active && !active->dirty() && active->path.isEmpty() && active->doc->isEmpty())
         active->home = folder;
     fitLayout();
+    if (overview) browseFolder(folder);
 }
 
 QIcon MainWindow::fileIcon(const QString &path,bool folder)
@@ -84,14 +88,19 @@ QIcon MainWindow::fileIcon(const QString &path,bool folder)
     };
     const auto symbol = folder ? Glyph::Folder : glyphs.value(suffix,
         textLanguage(path)=="plaintext" ? Glyph::Document : Glyph::Code);
-    if (const auto it=fileIcons.constFind(int(symbol)); it!=fileIcons.cend()) return *it;
+    const auto tone=folder ? folderTone(QFileInfo(path).fileName()) : QColor{};
+    const int key=folder ? int(tone.rgb()) : int(symbol);
+    if (const auto it=fileIcons.constFind(key); it!=fileIcons.cend()) return *it;
     const auto &t=style.colors;
     auto color=t.subtle;
+    if (symbol==Glyph::Document) color=t.mix(t.subtle,t.accent,.36);
+    if (symbol==Glyph::Image) color=t.dark ? QColor("#bca7cf") : QColor("#86669b");
+    if (symbol==Glyph::Code) color=t.dark ? QColor("#a2bbd1") : QColor("#526f88");
     if (symbol==Glyph::Word) color=t.dark ? QColor("#8cb7e3") : QColor("#4776a7");
     if (symbol==Glyph::Pdf) color=t.dark ? QColor("#e19b93") : QColor("#b35449");
     if (symbol==Glyph::Table) color=t.dark ? QColor("#83bf9d") : QColor("#3f805f");
     if (symbol==Glyph::Slide) color=t.dark ? QColor("#e8b483") : QColor("#b46e36");
-    return *fileIcons.insert(int(symbol),folder ? folderIcon(t,16) : icon(symbol,color,16));
+    return *fileIcons.insert(key,folder ? folderIcon(t,tone,18) : icon(symbol,color,17,t.accent));
 }
 
 QTreeWidgetItem *MainWindow::makeWorkspaceItem(const QString &path,bool folder,bool deferred)
@@ -101,6 +110,7 @@ QTreeWidgetItem *MainWindow::makeWorkspaceItem(const QString &path,bool folder,b
     item->setData(0,Type,folder ? "folder" : "file");
     item->setData(0,Value,path);
     item->setIcon(0,fileIcon(path,folder));
+    if (pins.contains(path)) item->setData(0,WorkspaceTree::Pinned,true);
     item->setToolTip(0,QDir::toNativeSeparators(path));
     if (folder) item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
     if (deferred) item->setData(0,FolderStatus,Deferred);
@@ -120,16 +130,10 @@ void MainWindow::expandFolder(QTreeWidgetItem *item)
         watch->deleteLater();
         appendFolderEntries(path,revision,watch->result(),0);
     });
-    watch->setFuture(QtConcurrent::run([path,hidden]{
+    watch->setFuture(QtConcurrent::run([path,hidden,pinned=pins]{
         const QFileInfo dir(path);
         if (!dir.isDir() || dir.isSymLink() || dir.isJunction()) return QFileInfoList{};
-        const auto flags=QDir::Dirs|QDir::Files|QDir::NoDotAndDotDot|QDir::NoSymLinks|
-                         (hidden ? QDir::Hidden : QDir::Filters{});
-        auto entries=QDir(path).entryInfoList(flags,QDir::DirsFirst|QDir::Name|QDir::IgnoreCase);
-        entries.removeIf([hidden](const QFileInfo &f){
-            return f.isSymLink() || f.isJunction() || (!hidden && f.fileName().startsWith('.'));
-        });
-        return entries;
+        return folderEntries(path,hidden,pinned);
     }));
 }
 
@@ -160,8 +164,9 @@ void MainWindow::appendFolderEntries(const QString &path,int revision,const QFil
         return;
     }
     folder->setData(0,FolderStatus,Loaded);
-    if (!active || documents->hasFocus() || !active->path.startsWith(path+"/")) return;
-    if (auto *target=treePaths.value(active->path);target && visibleAncestor(target)==target) {
+    const auto current=browsing() ? browser->directory() : active ? active->path : QString{};
+    if (documents->hasFocus() || !current.startsWith(path+"/")) return;
+    if (auto *target=treePaths.value(current);target && visibleAncestor(target)==target) {
         selectDocument(false);
         documents->scrollToItem(target);
     }
@@ -175,6 +180,8 @@ void MainWindow::populateDocuments()
     if (sameRoot && documents->deferRefresh()) return;
     const int scroll = documents->verticalScrollBar()->value();
     const bool workspaceOpen = !library.root.isEmpty();
+    const auto saved=settings.value("workspacePins").toStringList();
+    pins=workspaceOpen ? QSet<QString>(saved.begin(),saved.end()) : QSet<QString>{};
     ++treeRevision;
     const bool firstListing = !sameRoot || treePaths.isEmpty();
     if (!sameRoot) expandedPaths.clear();
@@ -189,12 +196,17 @@ void MainWindow::populateDocuments()
     if (workspaceOpen) {
         const QDir dir(library.root);
         QHash<QString,QTreeWidgetItem *> folders;
+        QHash<QTreeWidgetItem *,int> firstFree;
         QList<QTreeWidgetItem *> roots;
         auto append = [&](const QString &rel,bool folder) {
             auto *item=makeWorkspaceItem(dir.filePath(rel),folder,folder && library.deferredFolders.contains(rel));
             const auto slash=rel.lastIndexOf('/');
             auto *parent=slash<0 ? nullptr : folders.value(rel.left(slash));
-            if (parent) parent->addChild(item);
+            if (item->data(0,WorkspaceTree::Pinned).toBool()) {
+                const int pos=firstFree[parent]++;
+                if (parent) parent->insertChild(pos,item);
+                else roots.insert(pos,item);
+            } else if (parent) parent->addChild(item);
             else roots.append(item);
             if (folder) folders.insert(rel,item);
         };
@@ -218,7 +230,8 @@ void MainWindow::populateDocuments()
     }
     const bool empty = !workspaceOpen && treePaths.isEmpty();
     openFiles->setVisible(empty);
-    filesTop->setVisible(!empty);
+    filesTop->setVisible(!empty && fileSection->isChecked());
+    sideTitle->setVisible(filesTop->isHidden());
     documents->setVisible(!empty);
     documents->setToolTip(library.limited ? tr("已达到索引上限，部分文件只按名称搜索。") : QString());
     if (sameRoot) documents->verticalScrollBar()->setValue(scroll);
@@ -226,6 +239,7 @@ void MainWindow::populateDocuments()
     else selectDocument(firstListing);
     documents->setUpdatesEnabled(true);
     action["closeFolder"]->setEnabled(workspaceOpen);
+    action["browse"]->setEnabled(workspaceOpen);
     action["newFolder"]->setEnabled(workspaceOpen || (active && !active->directory().isEmpty()));
     fitLayout();
 }
@@ -233,8 +247,9 @@ void MainWindow::populateDocuments()
 void MainWindow::selectDocument(bool reveal)
 {
     QTreeWidgetItem *item = nullptr;
-    if (active && !active->path.isEmpty()) {
-        const auto path = QDir::cleanPath(active->path);
+    const auto target=browsing() ? browser->directory() : active ? active->path : QString{};
+    if (!target.isEmpty()) {
+        const auto path = QDir::cleanPath(target);
         item = treePaths.value(path);
 #ifdef Q_OS_WIN
         if (!item) {
@@ -249,9 +264,9 @@ void MainWindow::selectDocument(bool reveal)
         documents->setCurrentItem(nullptr);
         // A path opened through a link, Ctrl+O or session restore may be
         // below a folder that has never been expanded. Load just its branch.
-        if (reveal && active && !active->path.isEmpty() && !workspace.path().isEmpty()) {
+        if (reveal && !target.isEmpty() && !workspace.path().isEmpty()) {
             const auto root=QDir(workspace.path());
-            const auto relative=root.relativeFilePath(QFileInfo(active->path).absolutePath());
+            const auto relative=root.relativeFilePath(QFileInfo(target).absolutePath());
             if (relative=="." || relative==".." || relative.startsWith("../") || QDir::isAbsolutePath(relative))
                 return;
             QString parent=root.absolutePath();
@@ -279,7 +294,7 @@ void MainWindow::selectDocument(bool reveal)
     if (reveal) documents->scrollToItem(item);
 }
 
-void MainWindow::activateItem(QTreeWidgetItem *item, bool read)
+void MainWindow::activateItem(QTreeWidgetItem *item, bool read, bool browse)
 {
     if (!item) return;
     const auto type = item->data(0,Type).toString();
@@ -290,7 +305,8 @@ void MainWindow::activateItem(QTreeWidgetItem *item, bool read)
     }
     if (type != "file") return;
     if (read) desktop->showPreview(value,style);
-    else if (openPath(value)) focusWriting();
+    else if (openPath(value,false,browse && !workspace.path().isEmpty() &&
+                               settings.value("reuseTab",true).toBool())) focusWriting();
 }
 
 void MainWindow::jumpHeading(int row)
@@ -326,12 +342,16 @@ void MainWindow::updateHistory()
         if (history.size()>100) history.removeFirst();
         historyIndex=history.size()-1;
     }
-    action["back"]->setEnabled(historyIndex>0);
-    action["forward"]->setEnabled(historyIndex+1<history.size());
+    action["back"]->setEnabled(browsing() ? browser->canNavigate(-1) : historyIndex>0);
+    action["forward"]->setEnabled(browsing() ? browser->canNavigate(1) : historyIndex+1<history.size());
 }
 
 void MainWindow::navigate(int direction)
 {
+    if (browsing()) {
+        browser->navigate(direction);
+        return;
+    }
     const int next = historyIndex+direction;
     if (next<0 || next>=history.size()) return;
     for (int i=0; i<notes.size(); ++i) {
@@ -361,6 +381,9 @@ void MainWindow::treeContextMenu(QPoint point)
         }
         if (type == "file")
             menu.addAction(tr("快速预览"),this,[this,path]{desktop->showPreview(path,style);});
+        if (type == "folder")
+            menu.addAction(tr("文件夹概览"),this,[this,path]{browseFolder(path);});
+        addPinAction(menu,path);
     }
     if (!path.isEmpty()) addFileActions(menu,path);
     else if (!item && !workspace.path().isEmpty()) addFileActions(menu,workspace.path());

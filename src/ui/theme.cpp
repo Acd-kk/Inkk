@@ -24,7 +24,7 @@ constexpr Pair themes[] = {
     {QT_TRANSLATE_NOOP("Themes","石墨"), {"#ffffff", "#f5f5f5", "#303030", "#454545"}, {"#1d1d1d", "#171717", "#dcdcdc", "#eeeeee"}},
     {QT_TRANSLATE_NOOP("Themes","山茶"), {"#fffefe", "#f8f5f4", "#352b2b", "#af3e35"}, {"#281f1f", "#221a1a", "#f0e0dd", "#ff9b92"}},
     {QT_TRANSLATE_NOOP("Themes","潮汐"), {"#fbfefd", "#edf6f7", "#24373d", "#006f82"}, {"#14252a", "#101e22", "#d4e8e8", "#7dd6e2"}},
-    {QT_TRANSLATE_NOOP("Themes","松墨"), {"#ffffff", "#f4f5f3", "#313632", "#256253"}, {"#202322", "#1a1d1c", "#dedfdb", "#97d2b7"}}
+    {QT_TRANSLATE_NOOP("Themes","松墨"), {"#ffffff", "#f3f6f5", "#293735", "#1b6659"}, {"#1d2324", "#171d1e", "#dee6e3", "#98d7c4"}}
 };
 
 void readCustom(Theme &theme, const QString &path)

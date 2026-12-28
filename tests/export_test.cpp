@@ -1,5 +1,6 @@
 #include "export/export.h"
 #include "documents/package.h"
+#include "documents/archive.h"
 #include "formula_tables.h"
 #include <QTextBlock>
 #include <QTextImageFormat>
@@ -171,6 +172,31 @@ flowchart LR
         const auto html=webPage(rates);
         QCOMPARE(html.count("class=\"inline\""),8);
         QVERIFY(html.contains("约 <img"));
+    }
+
+    void paragraphIndent()
+    {
+        auto writing=style;
+        writing.indentParagraphs=true;
+        const auto book=compose("# 标题\n\n这是一段正文。\n\n　　自带空格\n\n- 列表\n\n> 引用",{},writing);
+        for (const bool preview:{false,true}) {
+            QTextDocument doc;
+            typesetDocument(&doc,book,600,preview);
+            QCOMPARE(doc.find("这是一段正文").blockFormat().textIndent(),writing.size*2.);
+            QCOMPARE(doc.find("自带空格").blockFormat().textIndent(),0.);
+            QCOMPARE(doc.find("标题").blockFormat().textIndent(),0.);
+            QVERIFY(doc.find("列表").blockFormat().textIndent()<0);
+        }
+        const auto html=webPage(book);
+        QCOMPARE(html.count("text-indent:2em"),1);
+        QFile file(temporary.filePath("paragraph.docx"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(wordFile(book))>0);
+        file.close();
+        Archive docx(file.fileName());
+        QVERIFY(docx.valid());
+        QCOMPARE(docx.part("word/document.xml").count("w:firstLineChars=\"200\""),1);
+        QVERIFY(!webPage(compose("正文",{},style)).contains("text-indent:2em"));
     }
 
     void literalExport()

@@ -1488,6 +1488,102 @@ int main() {
         <translation>他のタブを閉じる</translation>
     </message>
     <message>
+        <source>关闭左侧标签页</source>
+        <translation>左側のタブを閉じる</translation>
+    </message>
+    <message>
+        <source>关闭已保存的标签页</source>
+        <translation>保存済みのタブを閉じる</translation>
+    </message>
+    <message>
+        <source>关闭全部标签页</source>
+        <translation>すべてのタブを閉じる</translation>
+    </message>
+    <message>
+        <source>重新打开关闭的标签页</source>
+        <translation>閉じたタブを再度開く</translation>
+    </message>
+    <message>
+        <source>没有可重新打开的文件</source>
+        <translation>再度開けるファイルはありません</translation>
+    </message>
+    <message>
+        <source>搜索已打开的文件</source>
+        <translation>開いているファイルを検索</translation>
+    </message>
+    <message>
+        <source>没有匹配的标签页</source>
+        <translation>一致するタブがありません</translation>
+    </message>
+    <message>
+        <source>源码自动换行</source>
+        <translation>ソース表示で行を折り返す</translation>
+    </message>
+    <message>
+        <source>单击文件树时复用临时标签页</source>
+        <translation>ファイルツリーのシングルクリックで一時タブを再利用</translation>
+    </message>
+    <message>
+        <source>保留标签页</source>
+        <translation>タブを開いたままにする</translation>
+    </message>
+    <message>
+        <source>临时标签页，双击保留</source>
+        <translation>一時タブ。ダブルクリックで開いたままにします</translation>
+    </message>
+    <message>
+        <source>关闭所选 (%1)</source>
+        <translation>選択したタブを閉じる (%1)</translation>
+    </message>
+    <message>
+        <source>文件夹概览</source>
+        <translation>フォルダーの概要</translation>
+    </message>
+    <message>
+        <source>空白启动后打开文件夹时显示概览</source>
+        <translation>空白で起動後、フォルダーを開いたら概要を表示</translation>
+    </message>
+    <message>
+        <source>置顶</source>
+        <translation>上部に固定</translation>
+    </message>
+    <message>
+        <source>取消置顶</source>
+        <translation>固定を解除</translation>
+    </message>
+    <message>
+        <source>正文首行缩进两字</source>
+        <translation>段落の先頭を2文字字下げ</translation>
+    </message>
+    <message>
+        <source>筛选当前文件夹</source>
+        <translation>現在のフォルダーを絞り込み</translation>
+    </message>
+    <message>
+        <source>侧栏背景</source>
+        <translation>サイドバーの背景</translation>
+    </message>
+    <message>
+        <source>纯色</source>
+        <translation>単色</translation>
+    </message>
+    <message>
+        <source>远山</source>
+        <translation>遠山</translation>
+    </message>
+    <message>
+        <source>图片…</source>
+        <translation>画像…</translation>
+    </message>
+    <message>
+        <source>仅在本机保留模糊色样，不保存原图</source>
+        <translation>ぼかした色見本だけを端末に保存します</translation>
+    </message>
+    <message>
+        <source>无法读取背景图片，请选择其他图片。</source>
+        <translation>背景を読み込めません。別の画像を選択してください。</translation>
+    </message>
+    <message>
         <source>关闭右侧标签页</source>
         <translation>右側のタブを閉じる</translation>
     </message>
@@ -2106,8 +2202,12 @@ int main() {
         <translation>外観</translation>
     </message>
     <message>
-        <source>界面语言（重启生效）</source>
-        <translation>言語（再起動で反映）</translation>
+        <source>界面语言</source>
+        <translation>言語</translation>
+    </message>
+    <message>
+        <source>重启 Inkk 后应用新语言。</source>
+        <translation>Inkk を再起動すると新しい言語が適用されます。</translation>
     </message>
     <message>
         <source>浅色</source>
@@ -2969,6 +3069,109 @@ int main() {
 河面上还有薄雾，岸边的灯一盏盏熄灭。</source>
         <translation>朝 6:30、始発の渡し船が北岸を離れる。
 朝霧の中、岸の明かりが一つずつ消えていく。</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::WorkspaceBrowser</name>
+    <message>
+        <source>返回上一级</source>
+        <translation>上の階層へ</translation>
+    </message>
+    <message>
+        <source>筛选名称、标题和摘要</source>
+        <translation>名前、タイトル、抜粋で絞り込み</translation>
+    </message>
+    <message>
+        <source>新建</source>
+        <translation>新規作成</translation>
+    </message>
+    <message>
+        <source>新建文档</source>
+        <translation>新規ドキュメント</translation>
+    </message>
+    <message>
+        <source>新建文件夹…</source>
+        <translation>新規フォルダー…</translation>
+    </message>
+    <message>
+        <source>列表视图</source>
+        <translation>リスト表示</translation>
+    </message>
+    <message>
+        <source>排序</source>
+        <translation>並べ替え</translation>
+    </message>
+    <message>
+        <source>按名称</source>
+        <translation>名前順</translation>
+    </message>
+    <message>
+        <source>最近修改优先</source>
+        <translation>更新日時が新しい順</translation>
+    </message>
+    <message>
+        <source>返回文档</source>
+        <translation>ドキュメントに戻る</translation>
+    </message>
+    <message>
+        <source>文件夹概览</source>
+        <translation>フォルダーの概要</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>すべて</translation>
+    </message>
+    <message>
+        <source>文件夹</source>
+        <translation>フォルダー</translation>
+    </message>
+    <message>
+        <source>文件</source>
+        <translation>ファイル</translation>
+    </message>
+    <message>
+        <source>已置顶</source>
+        <translation>ピン留め</translation>
+    </message>
+    <message>
+        <source>按类型筛选</source>
+        <translation>種類で絞り込む</translation>
+    </message>
+    <message>
+        <source>右键单击文件或文件夹即可置顶</source>
+        <translation>ファイルやフォルダーを右クリックしてピン留めできます</translation>
+    </message>
+    <message>
+        <source>没有子文件夹</source>
+        <translation>サブフォルダーはありません</translation>
+    </message>
+    <message>
+        <source>没有文件</source>
+        <translation>ファイルはありません</translation>
+    </message>
+    <message>
+        <source>网格视图</source>
+        <translation>グリッド表示</translation>
+    </message>
+    <message>
+        <source>无法读取此文件夹</source>
+        <translation>このフォルダーを読み取れません</translation>
+    </message>
+    <message>
+        <source>此文件夹为空</source>
+        <translation>このフォルダーは空です</translation>
+    </message>
+    <message>
+        <source>没有匹配的项目</source>
+        <translation>該当する項目がありません</translation>
+    </message>
+    <message>
+        <source>%1 个项目</source>
+        <translation>%1 項目</translation>
+    </message>
+    <message>
+        <source>1 个项目</source>
+        <translation>1 項目</translation>
     </message>
 </context>
 </TS>

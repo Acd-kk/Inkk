@@ -120,7 +120,8 @@ void renderTable(QTextCursor &cursor, const Section &part, const Publication &bo
     format.setCellPadding(8);
     format.setCellSpacing(0);
     format.setHeaderRowCount(1);
-    format.setBottomMargin(8);
+    // The interactive code panel extends 8 px above its first text line.
+    format.setBottomMargin(interactive ? 8+page::paragraphGap(s) : 8);
     const int columns = part.alignments.size();
     if (!columns || part.cells.isEmpty()) return;
     const auto widths=tableWidths(book,part,width);
@@ -304,6 +305,7 @@ void typesetDocument(QTextDocument *doc,const Publication &book,qreal width,bool
         block.setLineHeight(bodyHeight,QTextBlockFormat::MinimumHeight);
         const qreal gap=i && part.spaced ? page::paragraphGap(s) : 0;
         block.setTopMargin(gap);
+        if (page::indented(s,b,part.text)) block.setTextIndent(page::firstLineIndent(s,width));
         QString marker;
         auto text = ink(t.ink);
         if (kind == Kind::Heading) {
@@ -320,6 +322,8 @@ void typesetDocument(QTextDocument *doc,const Publication &book,qreal width,bool
             block.setTextIndent(-label.advance);
             block.setTopMargin(i ? gap+2 : 1);
             block.setBottomMargin(1);
+            if (interactive && kind==Kind::Task)
+                block.setProperty(page::taskChecked,b.info!="[ ]");
             if (kind == Kind::Task && b.info != "[ ]") {
                 text.setFontStrikeOut(true);
                 text.setForeground(t.subtle);
@@ -363,7 +367,10 @@ void typesetDocument(QTextDocument *doc,const Publication &book,qreal width,bool
             continue;
         }
         if (b.list()) {
-            cursor.insertText(marker,ink(t.accent,QFont::DemiBold));
+            // Keep the selectable prefix and its advance for plain-text copy.
+            // In the reader the task box is painted independently of font fallback.
+            const QColor color=block.hasProperty(page::taskChecked) ? QColor(Qt::transparent) : t.accent;
+            cursor.insertText(marker,ink(color,QFont::DemiBold));
         } else if (kind == Kind::Callout) {
             cursor.insertText(calloutLabel(b.info)+QChar::LineSeparator,ink(calloutColor(b.info,t),QFont::DemiBold));
         } else if (kind == Kind::Footnote) {

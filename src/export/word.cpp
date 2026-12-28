@@ -1,6 +1,7 @@
 #include "export.h"
 #include "documents/package.h"
 #include "render/textstyle.h"
+#include "render/pagemetrics.h"
 #include <QUrl>
 #include <QRegularExpression>
 
@@ -248,6 +249,8 @@ class Writer
         if (b.kind == Kind::Table) return table(part);
         QString style,contents;
         if (b.kind == Kind::Heading) style = val("pStyle","Heading"+num(b.depth));
+        else if (page::indented(s,b,part.text))
+            style = "<w:ind w:firstLine=\""+num(s.size*30)+"\" w:firstLineChars=\"200\"/>";
         else if (b.kind == Kind::Rule)
             style = "<w:pBdr>"+edge("bottom",t.border,8)+"</w:pBdr><w:spacing w:line=\"80\"/>";
         else if (b.kind == Kind::Callout || b.kind == Kind::Quote) {

@@ -95,7 +95,7 @@ void MainWindow::updateBubble()
     if (!editor || !active) return;
     if (!editor->textCursor().hasSelection() || !editor->fileLanguage().isEmpty() || loading || view == Preview || focused
         || QApplication::mouseButtons().testFlag(Qt::LeftButton) || expandedGraph
-        || !search->isHidden() || !settings.value("bubble",true).toBool()) {
+        || browsing() || !search->isHidden() || !settings.value("bubble",true).toBool()) {
         if (bubble) bubble->hide();
         return;
     }

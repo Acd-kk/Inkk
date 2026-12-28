@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Inkk VERSION 0.4.3 LANGUAGES CXX)
+project(Inkk VERSION 0.5.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +38,9 @@ endif()
 qt_add_resources(inkk_core "typeset" PREFIX "/" BASE "resources"
     FILES resources/typeset/math.js resources/typeset/diagram.js resources/ui/down.svg resources/ui/up.svg resources/inkk.svg
     ${inkk_rcc_options})
+qt_add_resources(inkk_core "scenery" PREFIX "/" BASE "resources"
+    FILES resources/ui/jiang-day.png resources/ui/jiang-night.png
+    OPTIONS --no-compress)
 qt_add_lrelease(inkk_core TS_FILES
     translations/inkk_en.ts translations/inkk_ja.ts translations/inkk_ko.ts translations/inkk_zh_TW.ts
     QM_FILES_OUTPUT_VARIABLE inkk_translations)
@@ -149,7 +152,7 @@ if(BUILD_TESTING)
         set_tests_properties(language_${locale} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
     set_property(TARGET inkk_gallery PROPERTY QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
-    foreach(test_name IN ITEMS documentio markdowncommands workspace folders interaction dialog typeset session export chat layout theme filepreview reading notelinks settings desktop)
+    foreach(test_name IN ITEMS documentio markdowncommands workspace folders browser interaction tabs source dialog typeset session export chat layout theme filepreview reading notelinks settings desktop)
         qt_add_executable(${test_name}_test tests/${test_name}_test.cpp)
         set_property(TARGET ${test_name}_test PROPERTY QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
         target_link_libraries(${test_name}_test PRIVATE inkk_core Qt6::Test)
@@ -158,7 +161,8 @@ if(BUILD_TESTING)
     endforeach()
     foreach(locale IN ITEMS zh_TW en ja ko)
         add_test(NAME settings_${locale} COMMAND settings_test largeInterface)
-        set_tests_properties(settings_${locale} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;INKK_TEST_LANG=${locale}")
+        add_test(NAME browser_${locale} COMMAND browser_test folderControlsFit cardHitArea)
+        set_tests_properties(settings_${locale} browser_${locale} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;INKK_TEST_LANG=${locale}")
     endforeach()
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(APPLE)

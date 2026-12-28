@@ -1,6 +1,9 @@
 #include "mainwindow.h"
 #include "ui/appearance.h"
 #include "ui/shortcuts.h"
+#include "ui/documenttabs.h"
+#include "ui/foldertrail.h"
+#include "ui/workspacebrowser.h"
 #include "documents/guides.h"
 #include "workspace/graph.h"
 #include "markdown/markdowncommands.h"
@@ -13,7 +16,7 @@
 
 #include <QButtonGroup>
 #include <QDesktopServices>
-#include <QElapsedTimer>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -22,14 +25,12 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSizeGrip>
-#include <QWheelEvent>
 #include <QFileInfo>
 #include <QShortcut>
 #include <QSplitter>
 #include <QToolButton>
 #include <QTabBar>
 #include <QStackedWidget>
-#include <QStyleOptionTab>
 #include <QStyleOptionToolButton>
 #include <QPushButton>
 #include <QProgressBar>
@@ -155,59 +156,6 @@ void menuAt(QToolButton *button, QMenu *menu)
 
 } // namespace
 
-// The tab bar shares the window caption. Unoccupied space remains draggable.
-class DocumentTabs final : public QTabBar
-{
-public:
-    int widthLimit=230;
-    bool uniform=false;
-    QSize tabSizeHint(int index) const override
-    {
-        if (uniform) return {widthLimit,height()};
-        const auto &fm = fontMetrics();
-        return {qBound(102, fm.horizontalAdvance(tabText(index)) + 60, widthLimit), height()};
-    }
-
-    QSize minimumTabSizeHint(int index) const override
-    {
-        return {qMin(102, tabSizeHint(index).width()), height()};
-    }
-
-protected:
-    void initStyleOption(QStyleOptionTab *option,int index) const override
-    {
-        QTabBar::initStyleOption(option,index);
-        const QString name=tabText(index);
-        if ((widthLimit>=180 && option->text==name) ||
-            !name.endsWith(".md",Qt::CaseInsensitive) || name.size()<=3)
-            return;
-        // In a short tab the distinguishing part of the name is more useful
-        // than its extension. Leave the actual tab text and tooltip intact.
-        const int room=qMax(1,option->rect.width()-54);
-        option->text=option->fontMetrics.elidedText(name.chopped(3),Qt::ElideRight,room,Qt::TextShowMnemonic);
-    }
-
-    void mousePressEvent(QMouseEvent *event) override
-    {
-        if (event->button() == Qt::MiddleButton) {
-            middle = tabAt(event->pos());
-            event->accept();
-        } else QTabBar::mousePressEvent(event);
-    }
-
-    void mouseReleaseEvent(QMouseEvent *event) override
-    {
-        if (event->button() == Qt::MiddleButton) {
-            if (middle >= 0 && middle == tabAt(event->pos())) emit tabCloseRequested(middle);
-            middle = -1;
-            event->accept();
-        } else QTabBar::mouseReleaseEvent(event);
-    }
-
-private:
-    int middle = -1;
-};
-
 void MainWindow::buildUi()
 {
     auto *page = panel("page");
@@ -240,9 +188,11 @@ void MainWindow::buildUi()
     sideGrip->setCursor(Qt::SplitHCursor);
     sideGrip->setToolTip(tr("拖动调整侧栏宽度，双击还原"));
     sideWidth = qBound(198, settings.value("sideWidth",248).toInt(), 510);
-    auto *main = new QVBoxLayout;
+    writing = panel("writing");
+    auto *main = new QVBoxLayout(writing);
+    main->setContentsMargins(0,0,0,0);
     main->setSpacing(0);
-    columns->addLayout(main,1);
+    columns->addWidget(writing,1);
     main->addWidget(toolbar = buildTools());
     main->addWidget(notice = buildNotice());
     main->addWidget(search = new SearchBar(editor));
@@ -253,6 +203,7 @@ void MainWindow::buildUi()
     prepareDrawer();
     main->addWidget(body, 1);
     main->addWidget(status = buildStatus());
+    prepareBrowser();
     setCentralWidget(page);
     linkPopup = new LinkPopup(editor,preview,deck,[this]{
         return qMakePair(active ? active->path : QString{},navigationLibrary());
@@ -268,11 +219,11 @@ void MainWindow::buildUi()
     connect(exitFocus,&QToolButton::clicked,this,&MainWindow::toggleFocus);
     showSidebar(qBound(0,settings.value("sidebarSection").toInt(),2),false);
     auto escape = [this] {
-        if (floating) focusWriting();
+        if (floating) focusPage();
         else if (search->isVisible()) search->dismiss();
         else if (focused) toggleFocus();
         else if (!drawer->isHidden()) showDrawer(nullptr);
-        else if (sidebar->isAncestorOf(focusWidget())) focusWriting();
+        else if (sidebar->isAncestorOf(focusWidget())) focusPage();
         else if (view == Preview) switchView(View(active->editMode));
         else if (editor->textCursor().hasSelection()) {
             auto c = editor->textCursor();
@@ -286,40 +237,18 @@ void MainWindow::buildUi()
     new QShortcut(Qt::Key_Space, documents, [this] { activateItem(documents->currentItem(),true); }, Qt::WidgetShortcut);
 }
 
-QWidget *MainWindow::buildSidebar()
+SidebarSurface *MainWindow::buildSidebar()
 {
-    auto *bar = panel("sidebar");
+    auto *bar = new SidebarSurface("sidebar",style.colors);
     auto *column = new QVBoxLayout(bar);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
     auto *header = panel("sideHeader");
-    header->setFixedHeight(49);
-    auto *sections = row(header,12,3);
-    auto section = [&](const QString &name, const QString &title, int index, Glyph glyph) {
-        auto *b = new QToolButton;
-        b->setObjectName(name);
-        b->setProperty("section",true);
-        b->setText(title);
-        b->setAccessibleName(title);
-        b->setIconSize({16,16});
-        setGlyph(b,glyph);
-        b->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        b->setCheckable(true);
-        b->setCursor(Qt::PointingHandCursor);
-        b->setFocusPolicy(Qt::TabFocus);
-        b->setFixedHeight(30);
-        sections->addWidget(b);
-        connect(b,&QToolButton::clicked,this,[this,index]{showSidebar(index);});
-        return b;
-    };
-    fileSection = section("filesSection",tr("文件"),0,Glyph::Folder);
-    outlineSection = section("outlineSection",tr("大纲"),1,Glyph::Outline);
-    linkSection = section("linksSection",tr("链接"),2,Glyph::Link);
-    sections->addStretch();
-    auto *find = toolButton(Glyph::Search,tr("搜索工作区正文"),17);
-    find->setObjectName("workspaceSearch");
-    sections->addWidget(find);
-    connect(find,&QToolButton::clicked,action["fullSearch"],&QAction::trigger);
+    header->setFixedHeight(46);
+    auto *tools = row(header,11,1);
+    sideTitle = label("sideTitle");
+    sideTitle->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    tools->addWidget(sideTitle,1);
     column->addWidget(header);
 
     sidePages = new QStackedWidget;
@@ -330,7 +259,7 @@ QWidget *MainWindow::buildSidebar()
     fileList->setContentsMargins(0,0,0,0);
     fileList->setSpacing(4);
     filesTop = panel("filesTop");
-    auto *location = row(filesTop,2,2);
+    auto *location = row(filesTop,0,0);
     workspaceButton = toolButton(Glyph::Down,tr("工作区选项"),14);
     workspaceButton->setObjectName("workspace");
     workspaceButton->setLayoutDirection(Qt::RightToLeft);
@@ -340,26 +269,41 @@ QWidget *MainWindow::buildSidebar()
     workspaceButton->setMaximumWidth(QWIDGETSIZE_MAX);
     location->addWidget(workspaceButton);
     location->addStretch();
+    tools->addWidget(filesTop,1);
     auto *open = toolButton(Glyph::Open,tr("打开文件或文件夹"),17);
     open->setObjectName("openLocation");
-    location->addWidget(open);
+    tools->addWidget(open);
     menuAt(open,folderMenu);
+    browserButton = toolButton(Glyph::Grid,action["browse"]->text(),17);
+    browserButton->setObjectName("browseFolder");
+    browserButton->setCheckable(true);
+    connect(browserButton,&QToolButton::clicked,action["browse"],&QAction::trigger);
+    tools->addWidget(browserButton);
+    auto *find = toolButton(Glyph::Search,tr("搜索工作区正文"),17);
+    find->setObjectName("workspaceSearch");
+    tools->addWidget(find);
+    connect(find,&QToolButton::clicked,action["fullSearch"],&QAction::trigger);
     auto *treeMenu = new QMenu(bar);
-    for (const auto *key : {"folder","newFolder","closeFolder","refresh","hidden","fullSearch","clearRecent"})
+    for (const auto *key : {"browse","open","folder","newFolder","closeFolder","refresh","hidden","fullSearch","clearRecent"})
         treeMenu->addAction(action[key]);
     menuAt(workspaceButton, treeMenu);
-    fileList->addWidget(filesTop);
 
     documents = new WorkspaceTree(style.colors);
     documents->setAccessibleName(tr("文档列表"));
     connect(documents,&WorkspaceTree::refreshRequested,this,&MainWindow::populateDocuments,Qt::QueuedConnection);
     connect(documents,&QTreeWidget::customContextMenuRequested,this,&MainWindow::treeContextMenu);
-    connect(documents,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem *item){activateItem(item);});
+    connect(documents,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem *item){
+        const bool browse=!QGuiApplication::keyboardModifiers().testAnyFlags(Qt::ControlModifier|Qt::ShiftModifier);
+        activateItem(item,false,browse);
+    });
     connect(documents,&QTreeWidget::itemDoubleClicked,this,[this](QTreeWidgetItem *item){
         // The first click opened the file. Return focus without opening it twice.
         if (!active || item->data(0,Qt::UserRole)!="file") return;
         const auto path=item->data(0,Qt::UserRole+1).toString();
-        if (active->path==path || fileIdentity(active->path)==fileIdentity(path)) focusWriting();
+        if (active->path==path || fileIdentity(active->path)==fileIdentity(path)) {
+            keepTab(tabs->currentIndex());
+            focusWriting();
+        }
     });
     connect(documents,&QTreeWidget::itemExpanded,this,[this](QTreeWidgetItem *item){
         expandedPaths.insert(item->data(0,Qt::UserRole+1).toString());
@@ -391,8 +335,8 @@ QWidget *MainWindow::buildSidebar()
     };
     shortcut(Glyph::Document,"open");
     shortcut(Glyph::Open,"folder");
-    empty->addStretch();
     shortcut(Glyph::Outline,"guide0");
+    empty->addStretch();
     fileList->addWidget(openFiles,1);
     sidePages->addWidget(files);
     outline = sideList("outline");
@@ -406,13 +350,17 @@ QWidget *MainWindow::buildSidebar()
     linkList->setMouseTracking(true);
     linkList->setMinimumHeight(45);
     sidePages->addWidget(linkList);
+    bar->track(documents);
+    bar->track(outline);
+    bar->track(linkList);
+    connect(sidePages,&QStackedWidget::currentChanged,bar,qOverload<>(&QWidget::update));
     connect(linkList,&QListWidget::itemClicked,this,&MainWindow::followReference);
     for (auto key : {Qt::Key_Return,Qt::Key_Enter,Qt::Key_Space})
         new QShortcut(key,linkList,[this]{followReference(linkList->currentItem());},Qt::WidgetShortcut);
     column->addWidget(sidePages,1);
     auto *footer = panel("sideFooter");
-    footer->setFixedHeight(footerHeight);
-    auto *foot = row(footer,11,2);
+    footer->setFixedHeight(44);
+    auto *foot = row(footer,9,1);
     auto *prefs = toolButton(Glyph::Settings,tr("设置"),18);
     prefs->setObjectName("openPreferences");
     prefs->setText(tr(" 设置"));
@@ -422,12 +370,26 @@ QWidget *MainWindow::buildSidebar()
     connect(prefs,&QToolButton::clicked,action["preferences"],&QAction::trigger);
     foot->addWidget(prefs);
     foot->addStretch();
+    auto section = [&](const QString &name, const QString &key, int index, Glyph glyph) {
+        auto *b = toolButton(glyph, action[key]->text(),17);
+        b->setObjectName(name);
+        b->setCheckable(true);
+        b->setFixedSize(28,30);
+        foot->addWidget(b);
+        connect(b,&QToolButton::clicked,this,[this,index]{showSidebar(index);});
+        return b;
+    };
+    fileSection = section("filesSection","files",0,Glyph::Folder);
+    outlineSection = section("outlineSection","outline",1,Glyph::Outline);
+    linkSection = section("linksSection","links",2,Glyph::Link);
     auto *graphButton = toolButton(Glyph::Graph,tr("知识图谱"),17);
     graphButton->setObjectName("openGraph");
+    graphButton->setFixedSize(28,30);
     connect(graphButton,&QToolButton::clicked,action["graph"],&QAction::trigger);
     foot->addWidget(graphButton);
     foot->addWidget(themeButton = toolButton(Glyph::Moon,tr("切换深色模式"),17));
     themeButton->setObjectName("theme");
+    themeButton->setFixedSize(28,30);
     connect(themeButton,&QToolButton::clicked,action["theme"],&QAction::trigger);
     column->addWidget(footer);
     connect(outline,&QListWidget::itemClicked,this,[this](QListWidgetItem *item){jumpHeading(outline->row(item));});
@@ -436,161 +398,26 @@ QWidget *MainWindow::buildSidebar()
     return bar;
 }
 
-// Keep real tab geometry (including close targets and drag handles) intact
-// while clipping the strip. This also avoids platform-specific torn tab edges.
-class TabStrip final : public QWidget
+TabStrip *MainWindow::buildTabs(int height)
 {
-public:
-    DocumentTabs *bar;
-    QToolButton *add;
-    QToolButton *list;
-
-    TabStrip()
-    {
-        setObjectName("tabs");
-        setFixedHeight(titleHeight-1);
-        setMinimumWidth(172); // one complete tab plus add and overflow controls
-        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
-        clip=new QWidget(this);
-        clip->setObjectName("tabViewport");
-        bar=new DocumentTabs;
-        bar->setParent(clip);
-        bar->setFixedHeight(32);
-        bar->setFocusPolicy(Qt::NoFocus);
-        bar->setObjectName("notebooks");
-        bar->setDrawBase(false);
-        bar->setMovable(true);
-        bar->setExpanding(false);
-        bar->setElideMode(Qt::ElideMiddle);
-        bar->setUsesScrollButtons(false);
-        bar->setContextMenuPolicy(Qt::CustomContextMenu);
-        bar->installEventFilter(this);
-        add=toolButton(Glyph::Plus,MainWindow::tr("新建标签页"),17);
-        add->setObjectName("newTab");
-        add->setParent(this);
-        list=toolButton(Glyph::Down,MainWindow::tr("所有标签页"),15);
-        list->setObjectName("allTabs");
-        list->setParent(this);
-        list->hide();
-        connect(bar,&QTabBar::currentChanged,this,[this]{arrange();});
-    }
-
-    void arrange()
-    {
-        // Prefer showing all documents. Once the minimum width is reached,
-        // scroll in whole tabs so neither title nor close button is cut off.
-        const int count=qMax(1,bar->count());
-        const bool full=count*102>width()-38;
-        const int room=qMax(1,width()-(full ? 70 : 38));
-        const int capacity=full ? qMax(1,room/102) : count;
-        bar->uniform=full;
-        bar->widthLimit=qMin(230,room/capacity);
-        int natural=0;
-        for (int i=0;i<bar->count();++i) natural+=bar->tabSizeHint(i).width();
-        const int visible=full ? capacity*bar->widthLimit : natural;
-        const int inset=(height()-bar->height())/2;
-        clip->setGeometry(0,inset,visible,bar->height());
-        bar->resize(natural,bar->height());
-        add->move(visible+3,inset);
-        list->move(visible+35,inset);
-        list->setVisible(full);
-        const int current=bar->currentIndex();
-        if (current<first) first=current;
-        if (current>=first+capacity) first=current-capacity+1;
-        shift(0);
-    }
-
-protected:
-    void resizeEvent(QResizeEvent *e) override
-    {
-        QWidget::resizeEvent(e);
-        arrange();
-    }
-
-    bool eventFilter(QObject *obj,QEvent *event) override
-    {
-        if (obj==bar && event->type()==QEvent::Wheel) {
-            const auto *wheel=static_cast<QWheelEvent *>(event);
-            const bool pixels=!wheel->pixelDelta().isNull();
-            const auto delta=pixels ? wheel->pixelDelta() : wheel->angleDelta();
-            const int amount=qAbs(delta.x())>qAbs(delta.y()) ? delta.x() : delta.y();
-            if (wheel->phase()==Qt::ScrollBegin || amount*remainder<0) remainder=0;
-            const int unit=pixels ? 54 : 120;
-            remainder+=amount;
-            shift(-remainder/unit);
-            remainder%=unit;
-            event->accept();
-            return true;
-        }
-        if (obj==bar && event->type()==QEvent::MouseMove && list->isVisible()) {
-            const auto *mouse=static_cast<QMouseEvent *>(event);
-            if (mouse->buttons().testFlag(Qt::LeftButton)) {
-                const int x=mouse->pos().x()+bar->x();
-                if ((x<15 || x>clip->width()-15) && (!dragStep.isValid() || dragStep.elapsed()>150)) {
-                    shift(x<15 ? -1 : 1);
-                    dragStep.start();
-                }
-            }
-        }
-        return QWidget::eventFilter(obj,event);
-    }
-
-private:
-    void shift(int tabs)
-    {
-        const int capacity=clip->width()/qMax(1,bar->widthLimit);
-        first=bar->uniform ? qBound(0,first+tabs,qMax(0,bar->count()-capacity)) : 0;
-        bar->move(-first*bar->widthLimit,0);
-    }
-    QWidget *clip;
-    int first=0;
-    int remainder=0;
-    QElapsedTimer dragStep;
-};
-
-void MainWindow::arrangeTabs()
-{
-    static_cast<TabStrip *>(tabStrip)->arrange();
-}
-
-QWidget *MainWindow::buildTabs()
-{
-    auto *strip = new TabStrip;
+    auto *strip = new TabStrip(height,tr("新建标签页"),tr("所有标签页"));
     tabs = strip->bar;
-    auto *menu = new QMenu(strip);
-    menu->setObjectName("tabList");
-    // Populate before menuAt measures this right-aligned popup. Its width
-    // can change each time a document is opened, closed or renamed.
-    connect(strip->list,&QToolButton::clicked,menu,[this,menu] {
-        menu->clear();
-        for (const auto &n : std::as_const(notes)) {
-            auto title=QString(n->title()).replace("&","&&");
-            if (n->dirty()) title+="  •";
-            const bool duplicate=std::count_if(notes.cbegin(),notes.cend(),[&](const auto &other){
-                return other->title()==n->title();
-            })>1;
-            if (duplicate && !n->path.isEmpty()) title+="    "+QFileInfo(n->directory()).fileName().replace("&","&&");
-            auto *a=menu->addAction(title,this,[this,n]{ switchTab(notes.indexOf(n)); });
-            a->setCheckable(true);
-            a->setChecked(n==active);
-            a->setToolTip(n->path);
-        }
-        menu->setToolTipsVisible(true);
-    });
-    menuAt(strip->list,menu);
+    connect(strip->list,&QToolButton::clicked,this,&MainWindow::showTabList);
     connect(strip->add,&QToolButton::clicked,action["new"],&QAction::trigger);
     connect(tabs,&QTabBar::tabCloseRequested,this,&MainWindow::closeTab);
+    connect(tabs,&QTabBar::tabBarDoubleClicked,this,&MainWindow::keepTab);
     connect(tabs,&QTabBar::currentChanged,this,&MainWindow::switchTab);
     connect(tabs,&QTabBar::tabBarClicked,this,[this](int index) {
         if (index>=0 && index==tabs->currentIndex()) {
             focusWriting();
-            arrangeTabs();
+            tabStrip->arrange(true);
         }
     });
     connect(tabs,&QTabBar::tabMoved,this,[this](int from, int to){notes.move(from,to);});
     connect(tabs,&QTabBar::customContextMenuRequested,this,&MainWindow::tabMenu);
     return strip;
 }
+
 
 QWidget *MainWindow::buildNotice()
 {
@@ -620,16 +447,16 @@ QWidget *MainWindow::buildTitleBar()
     auto *bar = panel("topbar");
     bar->setFixedHeight(titleHeight);
     auto *line = row(bar, 0, 0);
-    navBar = panel("navigation");
+    navBar = new SidebarSurface("navigation",style.colors,SidebarSurface::Caption);
     auto *nav = row(navBar, 9, 2);
     auto *menu = toolButton(Glyph::Menu,tr("文件操作"),17);
     menu->setObjectName("fileMenuButton");
     menuAt(menu,fileMenu);
     nav->addWidget(menu);
-    nav->addWidget(panelButton = toolButton(Glyph::Panel,tr("显示或隐藏侧栏"),18));
+    panelButton = toolButton(Glyph::Panel,tr("显示或隐藏侧栏"),18);
     panelButton->setObjectName("panelButton");
     connect(panelButton,&QToolButton::clicked,this,&MainWindow::togglePanel);
-    nav->addSpacing(6);
+    nav->addSpacing(4);
     for (const auto &key : {QString("back"),QString("forward")}) {
         auto *a = action[key];
         auto *b = toolButton(key=="back" ? Glyph::Back : Glyph::Forward, a->text(),16);
@@ -641,8 +468,14 @@ QWidget *MainWindow::buildTitleBar()
         nav->addWidget(b);
     }
     nav->addStretch(1);
+    nav->addWidget(panelButton);
     line->addWidget(navBar);
-    line->addWidget(tabStrip = buildTabs(),1);
+    trail = new FolderTrail(style.colors);
+    trail->setObjectName("tabTrail");
+    trail->hide();
+    line->addWidget(trail);
+    connect(trail,&FolderTrail::activated,this,&MainWindow::browseFolder);
+    line->addWidget(tabStrip = buildTabs(titleHeight),1);
 #ifdef Q_OS_WIN
     // Leave a draggable patch of caption even when the tab strip is full.
     line->addSpacing(36);
@@ -655,7 +488,10 @@ QWidget *MainWindow::buildTitleBar()
     findButton = toolButton(Glyph::Search,tr("查找"),17);
     findButton->setObjectName("findButton");
     connect(action["find"],&QAction::enabledChanged,this,&MainWindow::fitTitleActions);
-    connect(findButton,&QToolButton::clicked,action["find"],&QAction::trigger);
+    connect(findButton,&QToolButton::clicked,this,[this]{
+        if (browsing()) browser->find(true);
+        else action["find"]->trigger();
+    });
     line->addWidget(findButton);
     auto *more = toolButton(Glyph::More,tr("更多操作"),19);
     more->setObjectName("moreButton");
@@ -684,7 +520,7 @@ void MainWindow::fitTitleActions()
 {
     // Keep a complete tab and the draggable caption. Both commands remain
     // available from their menus and shortcuts in narrow snapped windows.
-    saveButton->setVisible(width()>=520 && action["save"]->isEnabled());
+    saveButton->setVisible(!browsing() && width()>=520 && action["save"]->isEnabled());
     findButton->setVisible(width()>=555 && action["find"]->isEnabled());
 }
 
@@ -763,7 +599,7 @@ QWidget *MainWindow::buildStatus()
     sectionButton->setFixedHeight(27);
     sectionButton->hide();
     line->addWidget(sectionButton);
-    line->addSpacing(9);
+    line->addSpacing(12);
     connect(sectionButton,&QToolButton::clicked,action["jumpHeading"],&QAction::trigger);
     modes = new QButtonGroup(this);
     const QList<Glyph> glyphs{Glyph::Edit, Glyph::Split, Glyph::Eye, Glyph::Code};

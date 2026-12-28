@@ -156,7 +156,7 @@ private slots:
         QVERIFY(item->isExpanded() && item->isSelected());
         picture("folders-open");
         const auto down=arrow(item);
-        QCOMPARE(background(item),themeFor(false).tint);
+        QCOMPARE(background(item),themeFor(false).paper);
         const auto open=folderImage(item);
         click(item,46);
         QVERIFY(!item->isExpanded() && item->isSelected());
@@ -186,7 +186,8 @@ private slots:
         QVERIFY(child->isExpanded());
         QTest::mouseMove(window->windowHandle(),at(find("preview"),44));
         QCOMPARE(background(find("preview")),themeFor(false).hover);
-        QCOMPARE(background(child),themeFor(false).tint);
+        QCOMPARE(background(child),themeFor(false).paper);
+        QVERIFY(background(child)!=background(find("preview")));
         picture("folders-nested");
         QVERIFY(arrow(child).width()>arrow(child).height());
         QTest::keyClick(tree,Qt::Key_Left);

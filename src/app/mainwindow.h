@@ -2,10 +2,11 @@
 
 #include "documents/session.h"
 #include "ui/theme.h"
+#include "ui/sidebarsurface.h"
 #include "workspace/workspaceindex.h"
 
 #include <QFileInfo>
-#include <QFileSystemWatcher>
+#include "workspace/workspacewatcher.h"
 #include <QMainWindow>
 #include <QSettings>
 #include <QTimer>
@@ -32,6 +33,9 @@ class AssistantPanel;
 class LinkPopup;
 class Desktop;
 class WorkspaceTree;
+class WorkspaceBrowser;
+class FolderTrail;
+class TabStrip;
 struct Figure;
 enum class Command;
 
@@ -40,7 +44,7 @@ class MainWindow final : public QMainWindow
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
-    bool openPath(const QString &path, bool reading = false);
+    bool openPath(const QString &path, bool reading = false, bool temporary = false);
     void openExternalFile(const QString &path);
     void resumeSession();
 
@@ -60,13 +64,14 @@ private:
     enum View { Edit, Split, Preview, Source };
     using NotePtr = std::shared_ptr<Note>;
     void buildUi();
-    QWidget *buildSidebar();
+    SidebarSurface *buildSidebar();
     QWidget *buildTitleBar();
     void fitTitleActions();
     QWidget *buildTools();
     QWidget *buildStatus();
-    QWidget *buildTabs();
-    void arrangeTabs();
+    TabStrip *buildTabs(int height);
+    void showTabList();
+    QHash<QString,QString> tabFolders() const;
     QWidget *buildNotice();
     void registerActions();
     void quitApplication();
@@ -82,9 +87,17 @@ private:
     void togglePanel();
     void showSidebar(int section, bool reveal = true);
     void focusSidebar();
+    void focusPage();
     void focusWriting();
     void navigate(int direction);
     void updateHistory();
+    void prepareBrowser();
+    void browseFolder(const QString &path);
+    void leaveBrowser();
+    bool browsing() const;
+    void updateTrail();
+    void pinEntry(const QString &path);
+    void addPinAction(QMenu &menu, const QString &path);
     void jumpHeading(int row);
     void quickOutline();
     void fitSectionButton();
@@ -109,6 +122,7 @@ private:
     void paletteDialog(bool commands, bool fullText = false);
     void notify(const QString &text);
 
+    bool pristineLanding() const;
     void newDocument(const QString &home = {});
     void openDialog();
     void openDroppedPath(const QString &path);
@@ -119,11 +133,14 @@ private:
     bool save(bool saveAs = false, bool automatic = false);
     bool confirmReplacement(const QString &path);
     bool confirmChanges(const QList<NotePtr> &targets);
-    bool closeNotes(const QList<NotePtr> &targets);
+    bool closeNotes(QList<NotePtr> targets);
     bool closeTab(int index);
+    void closeSaved();
+    void reopenTab();
+    void keepTab(int index);
     void tabMenu(QPoint at);
     void rememberFile();
-    void addNote(Note note, bool recovered = false);
+    void addNote(Note note, bool recovered = false, bool temporary = false);
     void storePosition();
     void switchTab(int index);
     void checkpoint();
@@ -148,14 +165,13 @@ private:
     void expandFolder(QTreeWidgetItem *folder);
     void appendFolderEntries(const QString &path,int revision,const QFileInfoList &entries,qsizetype first);
     void selectDocument(bool reveal = true);
-    void activateItem(QTreeWidgetItem *item, bool read = false);
+    void activateItem(QTreeWidgetItem *item, bool read = false, bool browse = false);
     void treeContextMenu(QPoint point);
     void addFileActions(QMenu &menu,const QString &path);
     void createFolder(const QString &directory);
     void renameEntry(const QString &source);
     void trashEntry(const QString &source);
     void remapPaths(const QString &from,const QString &to);
-    void watchFolders();
     void updateTitle();
     void updateCursor();
     void trackHeading(int position);
@@ -168,12 +184,20 @@ private:
     QSettings settings;
     QList<NotePtr> notes;
     NotePtr active;
+    std::weak_ptr<Note> browsingTab;
+    struct ClosedTab {
+        QString path;
+        int guide, index, mode, editMode;
+        int cursor, scroll, horizontalScroll, previewScroll;
+    };
+    QList<ClosedTab> closedTabs;
     WorkspaceIndex workspace{this};
     int treeRevision = 0;
     QSet<QString> expandedPaths;
+    QSet<QString> pins;
     Journal journal;
     QList<Recovery> recoveries;
-    QFileSystemWatcher watcher;
+    WorkspaceWatcher watcher;
     bool dark = false;
     bool panelVisible = true;
     bool focused = false;
@@ -199,11 +223,16 @@ private:
     MarkdownEditor *editor = nullptr;
     MarkdownPreview *preview = nullptr;
     SearchBar *search = nullptr;
-    QWidget *sidebar = nullptr;
+    SidebarSurface *sidebar = nullptr;
     QWidget *deck = nullptr;
     QWidget *overlayShade = nullptr;
     QWidget *sideGrip = nullptr;
-    QWidget *navBar = nullptr;
+    SidebarSurface *navBar = nullptr;
+    QWidget *writing = nullptr;
+    WorkspaceBrowser *browser = nullptr;
+    FolderTrail *trail = nullptr;
+    QToolButton *browserButton = nullptr;
+    QLabel *sideTitle = nullptr;
     QWidget *filesTop = nullptr;
     QWidget *openFiles = nullptr;
     QStackedWidget *sidePages = nullptr;
@@ -221,7 +250,7 @@ private:
     QToolButton *openExternal = nullptr, *pageBack = nullptr, *pageNext = nullptr, *fileZoom = nullptr;
     QLabel *pageCount = nullptr;
     QWidget *toolbar = nullptr;
-    QWidget *tabStrip = nullptr;
+    TabStrip *tabStrip = nullptr;
     QWidget *topBar = nullptr;
     QWidget *status = nullptr;
     QWidget *notice = nullptr;

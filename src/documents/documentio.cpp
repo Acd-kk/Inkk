@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <limits>
 #ifdef Q_OS_WIN
+#include <QThread>
 #include <qt_windows.h>
 #elif defined(Q_OS_MACOS)
 #include <CoreFoundation/CFData.h>
@@ -362,8 +363,19 @@ bool writeFile(const QString &path, TextFile &file, QString &error)
             bytes.prepend(utf8Bom);
     }
 
-    QSaveFile target(path);
-    if (!target.open(QIODevice::WriteOnly) || target.write(bytes) != bytes.size() || !target.commit()) {
+    for (int attempt=0;;++attempt) {
+        QSaveFile target(path);
+        const bool staged=target.open(QIODevice::WriteOnly) && target.write(bytes)==bytes.size();
+        if (staged && target.commit()) break;
+#ifdef Q_OS_WIN
+        // A reader can briefly deny replacement even on a writable file.
+        // Keep using an atomic save and never retry over a changed version.
+        if (staged && attempt<3 && info.isFile() && info.isWritable() && !file.digest.isEmpty() &&
+            (target.error()==QFileDevice::RenameError || target.error()==QFileDevice::PermissionsError)) {
+            QThread::msleep(8u<<attempt);
+            if (!changedOnDisk(path,file.digest)) continue;
+        }
+#endif
         error = QObject::tr("保存文件「%1」失败\n%2").arg(path, target.errorString());
         return false;
     }

@@ -1488,6 +1488,102 @@ int main() {
         <translation>關閉其他分頁</translation>
     </message>
     <message>
+        <source>关闭左侧标签页</source>
+        <translation>關閉左側分頁</translation>
+    </message>
+    <message>
+        <source>关闭已保存的标签页</source>
+        <translation>關閉已儲存的分頁</translation>
+    </message>
+    <message>
+        <source>关闭全部标签页</source>
+        <translation>關閉所有分頁</translation>
+    </message>
+    <message>
+        <source>重新打开关闭的标签页</source>
+        <translation>重新開啟已關閉的分頁</translation>
+    </message>
+    <message>
+        <source>没有可重新打开的文件</source>
+        <translation>沒有可重新開啟的檔案</translation>
+    </message>
+    <message>
+        <source>搜索已打开的文件</source>
+        <translation>搜尋已開啟的檔案</translation>
+    </message>
+    <message>
+        <source>没有匹配的标签页</source>
+        <translation>沒有相符的分頁</translation>
+    </message>
+    <message>
+        <source>源码自动换行</source>
+        <translation>原始碼自動換行</translation>
+    </message>
+    <message>
+        <source>单击文件树时复用临时标签页</source>
+        <translation>按一下檔案樹時重複使用暫存分頁</translation>
+    </message>
+    <message>
+        <source>保留标签页</source>
+        <translation>保留分頁</translation>
+    </message>
+    <message>
+        <source>临时标签页，双击保留</source>
+        <translation>暫存分頁，按兩下即可保留</translation>
+    </message>
+    <message>
+        <source>关闭所选 (%1)</source>
+        <translation>關閉所選 (%1)</translation>
+    </message>
+    <message>
+        <source>文件夹概览</source>
+        <translation>資料夾概覽</translation>
+    </message>
+    <message>
+        <source>空白启动后打开文件夹时显示概览</source>
+        <translation>空白啟動後開啟資料夾時顯示概覽</translation>
+    </message>
+    <message>
+        <source>置顶</source>
+        <translation>置頂</translation>
+    </message>
+    <message>
+        <source>取消置顶</source>
+        <translation>取消置頂</translation>
+    </message>
+    <message>
+        <source>正文首行缩进两字</source>
+        <translation>正文首行縮排兩字</translation>
+    </message>
+    <message>
+        <source>筛选当前文件夹</source>
+        <translation>篩選目前的資料夾</translation>
+    </message>
+    <message>
+        <source>侧栏背景</source>
+        <translation>側欄背景</translation>
+    </message>
+    <message>
+        <source>纯色</source>
+        <translation>純色</translation>
+    </message>
+    <message>
+        <source>远山</source>
+        <translation>遠山</translation>
+    </message>
+    <message>
+        <source>图片…</source>
+        <translation>圖片…</translation>
+    </message>
+    <message>
+        <source>仅在本机保留模糊色样，不保存原图</source>
+        <translation>僅在本機保留模糊色樣，不儲存原圖</translation>
+    </message>
+    <message>
+        <source>无法读取背景图片，请选择其他图片。</source>
+        <translation>無法讀取背景圖片，請選擇其他圖片。</translation>
+    </message>
+    <message>
         <source>关闭右侧标签页</source>
         <translation>關閉右側分頁</translation>
     </message>
@@ -2106,8 +2202,12 @@ int main() {
         <translation>外觀</translation>
     </message>
     <message>
-        <source>界面语言（重启生效）</source>
-        <translation>介面語言（重啟生效）</translation>
+        <source>界面语言</source>
+        <translation>介面語言</translation>
+    </message>
+    <message>
+        <source>重启 Inkk 后应用新语言。</source>
+        <translation>重新啟動 Inkk 後套用新語言。</translation>
     </message>
     <message>
         <source>浅色</source>
@@ -2969,6 +3069,109 @@ int main() {
 河面上还有薄雾，岸边的灯一盏盏熄灭。</source>
         <translation>清晨 6:30，第一班渡船從北岸出發。
 河面上還有薄霧，岸邊的燈一盞盞熄滅。</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::WorkspaceBrowser</name>
+    <message>
+        <source>返回上一级</source>
+        <translation>返回上一層</translation>
+    </message>
+    <message>
+        <source>筛选名称、标题和摘要</source>
+        <translation>篩選名稱、標題和摘要</translation>
+    </message>
+    <message>
+        <source>新建</source>
+        <translation>新增</translation>
+    </message>
+    <message>
+        <source>新建文档</source>
+        <translation>新增文件</translation>
+    </message>
+    <message>
+        <source>新建文件夹…</source>
+        <translation>新增資料夾…</translation>
+    </message>
+    <message>
+        <source>列表视图</source>
+        <translation>清單檢視</translation>
+    </message>
+    <message>
+        <source>排序</source>
+        <translation>排序</translation>
+    </message>
+    <message>
+        <source>按名称</source>
+        <translation>依名稱</translation>
+    </message>
+    <message>
+        <source>最近修改优先</source>
+        <translation>最近修改優先</translation>
+    </message>
+    <message>
+        <source>返回文档</source>
+        <translation>返回文件</translation>
+    </message>
+    <message>
+        <source>文件夹概览</source>
+        <translation>資料夾概覽</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>全部</translation>
+    </message>
+    <message>
+        <source>文件夹</source>
+        <translation>資料夾</translation>
+    </message>
+    <message>
+        <source>文件</source>
+        <translation>檔案</translation>
+    </message>
+    <message>
+        <source>已置顶</source>
+        <translation>已置頂</translation>
+    </message>
+    <message>
+        <source>按类型筛选</source>
+        <translation>依類型篩選</translation>
+    </message>
+    <message>
+        <source>右键单击文件或文件夹即可置顶</source>
+        <translation>在檔案或資料夾上按右鍵即可置頂</translation>
+    </message>
+    <message>
+        <source>没有子文件夹</source>
+        <translation>沒有子資料夾</translation>
+    </message>
+    <message>
+        <source>没有文件</source>
+        <translation>沒有檔案</translation>
+    </message>
+    <message>
+        <source>网格视图</source>
+        <translation>格狀檢視</translation>
+    </message>
+    <message>
+        <source>无法读取此文件夹</source>
+        <translation>無法讀取此資料夾</translation>
+    </message>
+    <message>
+        <source>此文件夹为空</source>
+        <translation>此資料夾為空</translation>
+    </message>
+    <message>
+        <source>没有匹配的项目</source>
+        <translation>找不到符合的項目</translation>
+    </message>
+    <message>
+        <source>%1 个项目</source>
+        <translation>%1 個項目</translation>
+    </message>
+    <message>
+        <source>1 个项目</source>
+        <translation>1 個項目</translation>
     </message>
 </context>
 </TS>

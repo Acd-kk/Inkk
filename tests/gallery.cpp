@@ -4,11 +4,14 @@
 #include "editor/markdowneditor.h"
 #include "editor/paperlayout.h"
 #include "ui/theme.h"
+#include "ui/sidebarsurface.h"
+#include "ui/folderview.h"
 #include "ui/appearance.h"
 #include "app/language.h"
 #include "formula_tables.h"
 #include "preview_samples.h"
 #include "reading_sample.h"
+#include "field_sample.h"
 #include "export/export.h"
 #include "preview/markdownpreview.h"
 
@@ -477,6 +480,74 @@ static int readingPages(MainWindow &window,const QTemporaryDir &temporary)
     return 0;
 }
 
+static int documentTabs(MainWindow &window,const QTemporaryDir &temporary)
+{
+    auto action=[&](QString key){window.findChild<QAction *>("action."+key)->trigger();};
+    if (window.findChild<QWidget *>("sidebar")->isVisible()) action("panel");
+    auto *editor=window.findChild<MarkdownEditor *>("editor");
+    auto *bar=window.findChild<QTabBar *>("notebooks");
+    auto capture=[&](const QString &name, QWidget *widget=nullptr, int height=0) {
+        QTest::qWait(120);
+        if (!widget) widget=&window;
+        auto area=widget->rect();
+        if (height) area.setHeight(height);
+        return widget->grab(area).save("gallery/tabs-"+name+".png");
+    };
+    window.resize(1060,510);
+    action("theme");
+    if (!capture("single",nullptr,84)) return 71;
+    const QString source=QString("\n").repeated(92)
+        +"## 回访记录\n"
+         "上周我们在两家门店试着调整了午间备餐时间。店员每天记下第一笔订单的时间、顾客等候的时长和剩余份数。过了一周，大家对照原始记录，商量下次该从几点开始备餐。\n\n"
+         "- 下周再看一次回访数据，记录各门店在工作日与周末的实际销量。梳理反馈后，把需要继续跟进的问题交给对应的负责人。\n"
+         "- [ ] 汇总每家门店的日均销售额与客单价，核对活动前后的变化，在周会上逐一确认。\n\n"
+         "    const average = orders.filter(order => order.shop === store).map(order => order.total).reduce((a, b) => a + b, 0) / count;\n\n"
+         "下次回访时，优先核实尚未解决的问题。\n\n"
+         "## 跟进事项\n\n"
+         "1. 与店长确认下周的活动安排。\n"
+         "2. 和运营同事核对订单数据，补齐缺少的日期。\n\n"
+         "## 备注\n\n活动期间的数据单独统计。\n";
+    for (const auto &path : {"项目/README.md","调研计划.md","回访记录.md","周报.md","分店/README.md",
+                            "orders.csv","费用明细.txt","门店清单.md","运营/十二月回访记录.md","工作小结.md"}) {
+        const auto file=temporary.filePath(path);
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QSaveFile out(file);
+        if (!out.open(QIODevice::WriteOnly) || out.write(source.toUtf8())<0 || !out.commit() ||
+            !window.openPath(file)) return 72;
+        if (path==QString("调研计划.md")) editor->insertPlainText(" ");
+    }
+    bar->setCurrentIndex(2);
+    action("source");
+    QTextCursor cursor(editor->document()->findBlockByNumber(93));
+    cursor.setPosition(cursor.position()+8);
+    editor->setTextCursor(cursor);
+    auto align=[&] {
+        QCoreApplication::processEvents();
+        editor->verticalScrollBar()->setValue(qRound(editor->document()->documentLayout()
+            ->blockBoundingRect(editor->document()->findBlockByNumber(92)).top())-2);
+    };
+    align();
+    if (!capture("dark")) return 73;
+    auto *all=window.findChild<QToolButton *>("allTabs");
+    all->click();
+    auto *popup=window.findChild<QWidget *>("tabList");
+    if (!popup || !popup->isVisible() || !capture("list",popup)) return 74;
+    auto *rows=popup->findChild<QListWidget *>("openTabs");
+    if (!rows || rows->count()<6) return 77;
+    for (const int index : {1,3,5})
+        QTest::mouseClick(rows->viewport(),Qt::LeftButton,Qt::ControlModifier,
+                          rows->visualItemRect(rows->item(index)).center());
+    if (rows->selectedItems().size()!=3 || !capture("selected",popup)) return 78;
+    popup->close();
+    action("theme");
+    align();
+    if (!capture("light")) return 75;
+    window.resize(555,530);
+    align();
+    if (!capture("narrow")) return 76;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const bool fullScale = argc > 1 && std::strcmp(argv[1],"--details")==0;
@@ -487,7 +558,8 @@ int main(int argc, char **argv)
     const bool textFiles = argc > 1 && std::strcmp(argv[1],"--text-files")==0;
     const bool withFiles = argc > 1 && std::strcmp(argv[1],"--attachments")==0;
     const bool reading = argc > 1 && std::strcmp(argv[1],"--reading")==0;
-    if (!fullScale && !onScreen && !dialogSamples && !tables && !textFiles && !withFiles && !reading)
+    const bool tabs = argc > 1 && std::strcmp(argv[1],"--tabs")==0;
+    if (!fullScale && !onScreen && !dialogSamples && !tables && !textFiles && !withFiles && !reading && !tabs)
         QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::RoundPreferFloor);
     QApplication app(argc,argv);
     QTemporaryDir temporary;
@@ -522,6 +594,7 @@ int main(int argc, char **argv)
     if (textFiles) return workspaceText(w,temporary);
     if (withFiles) return attachments(w,temporary);
     if (reading) return readingPages(w,temporary);
+    if (tabs) return documentTabs(w,temporary);
     auto capture = [&](QString name, int delay=260) {
         QTest::qWait(delay);
         w.grab().save("gallery/" + name + ".png");
@@ -619,6 +692,32 @@ flowchart LR
     write("旧粮站","旧粮站与 [[北渡口]] 之间的小路。 #路线");
     write("三月选题","[[修车铺]]、[[豆腐摊]]、[[旧粮站]]。");
     write("声音索引","[[三月选题]]\n\n[[上次的录音]]\n\n[[沿河街的声音]]");
+    if (app.arguments().contains("--library")) {
+        dir.mkpath("田野笔记");
+        if (!samples::riverMorning().save(dir.filePath("田野笔记/渡船.png"))) return 69;
+        if (!QFile::copy(":/ui/jiang-night.png",dir.filePath("散步路线/月下.png"))) return 71;
+        write("田野笔记/早班船",QStringLiteral(R"md(![渡船](渡船.png)
+
+五点四十，到北渡口。卖早点的摊子还没支起来，台阶上已经停了三辆自行车。车筐里各放着一只空篮子，篮子上盖着同样的蓝布。
+
+## 等船的人
+
+我把录音笔搁在石阶上，想录船靠岸的声音。旁边的阿婆指了指脚下那根铁链，叫我把录音笔往前挪半尺，挨着拴船的木桩放。
+
+> 你听，头一声是链子响。船还在拐弯呢。
+
+回家重听 [[上次的录音]]，才发现那一声也在，比马达声早了整整四秒。)md"));
+        write("上次的录音","![渡船](田野笔记/渡船.png)\n\n去年十二月，我第一次坐早班船过江。");
+        write("夜渡","![月下](散步路线/月下.png)\n\n末班船开走后，江面上还留着一盏灯。");
+        write("桥洞里的回声","录了两遍。站在桥下拍手，尾音拖得很长。再往前走几步，回声就消失了。");
+        write("雨天备忘","带上雨衣，给录音笔套好防风罩。去趟菜场，听一听雨点落在不同的棚顶上。");
+        write("三月选题","老街的早点铺和清晨第一班船，哪一个更早醒来？\n\n去 [[修车铺]] 找老赵聊聊，也顺便问问 [[豆腐摊]] 的师傅。");
+        write("旧粮站","沿着河向东走，从旧粮站穿过铁轨就到了北渡口。傍晚再走一次，记下涨潮时的水位。");
+        write("声音索引","六点是开门声，七点是自行车铃。八点以后，几乎就只剩下人声了。");
+        write("采访/修车铺","老赵修了三十年自行车，他凭轮子的转动声就知道是哪里出了问题。");
+        write("设备/录音笔","风罩和两节备用电池，放在背包左边的侧袋里。");
+        QSettings().setValue("workspacePins",QStringList{dir.filePath("采访")});
+    }
     w.openPath(dir.path());
     w.openPath(dir.filePath("声音索引.md"));
     w.openPath(dir.filePath("沿河街的声音.md"));
@@ -640,6 +739,51 @@ flowchart LR
         return sidebar->grab(area).save("gallery/folders.png") ? 0 : 67;
     }
     auto run=[&](QString key){w.findChild<QAction *>("action."+key)->trigger();};
+    if (app.arguments().contains("--library")) {
+        run("browse");
+        auto *view=w.findChild<QListView *>("folderItems");
+        if (!view || !QTest::qWaitFor([&]{return view->isVisible() && view->model()->rowCount()>=8;})) return 68;
+        capture("library");
+        auto *scopes=w.findChild<QTabBar *>("folderScopes");
+        if (!scopes) return 72;
+        scopes->setCurrentIndex(FolderView::Files);
+        capture("library-files");
+        scopes->setCurrentIndex(FolderView::All);
+        run("theme");
+        capture("library-night");
+        w.findChild<QToolButton *>("folderLayout")->click();
+        capture("list-night");
+        w.findChild<QToolButton *>("folderLayout")->click();
+        run("theme");
+        w.resize(480,340);
+        capture("library-small");
+        const auto index=view->model()->match(view->model()->index(0,0),Qt::DisplayRole,"田野笔记",1,Qt::MatchExactly);
+        if (index.isEmpty()) return 70;
+        view->scrollTo(index.first());
+        QTest::mouseClick(view->viewport(),Qt::LeftButton,{},view->visualRect(index.first()).center());
+        capture("library-nested");
+        w.resize(1270,830);
+        run("browse");
+        run("closeAll");
+        w.openPath(dir.filePath("采访/修车铺.md"));
+        capture("single");
+        run("closeAll");
+        w.openPath(dir.filePath("田野笔记/早班船.md"));
+        capture("picture-note");
+        w.resize(1030,540);
+        capture("picture-crowded");
+        w.resize(1270,830);
+        run("theme");
+        capture("picture-night");
+        QSettings().setValue("sidebarScene",int(SidebarSurface::Photo));
+        QSettings().setValue("sidebarSample",SidebarSurface::sample(dir.filePath("田野笔记/渡船.png")));
+        QSettings().setValue("indentParagraphs",true);
+        run("theme");
+        capture("picture-background");
+        w.resize(808,600);
+        capture("picture-narrow");
+        return 0;
+    }
     if (app.arguments().contains("--windows")) {
         run("theme");
         capture("workspace-night");

@@ -87,7 +87,7 @@ private slots:
                 auto *box=qobject_cast<Dialog *>(QApplication::activeModalWidget());
                 auto *input=box ? box->findChild<QLineEdit *>("entryName") : nullptr;
                 if (!input) {if (auto *w=QApplication::activeModalWidget()) w->close();return;}
-                const bool focused=input->hasFocus();
+                const bool focused=QTest::qWaitFor([input]{return input->hasFocus();},2000);
                 const auto selected=input->selectedText();
                 input->setText(name);
                 QTest::keyClick(input,Qt::Key_Return);
@@ -141,8 +141,11 @@ private slots:
                 QTimer::singleShot(35,this,[&] {
                     if (auto *box=qobject_cast<Dialog *>(QApplication::activeModalWidget())) {
                         auto *button=box->findChild<QPushButton *>("dialogCancel");
+                        // Closing a popup and activating its modal prompt are
+                        // separate window-system events, notably on Linux.
                         canceled=button && button->isDefault() && box->objectName()=="confirmDialog"
-                            && button->hasFocus();
+                            && QTest::qWaitFor([button]{return button->hasFocus();},2000);
+                        if (!canceled) { box->reject(); return; }
                         QTest::keyClick(box,Qt::Key_Return);
                         canceled=canceled && !box->isVisible() && box->result()==QDialog::Rejected;
                         if (box->isVisible()) box->reject();

@@ -21,6 +21,9 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolButton>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 using namespace inkk;
 
@@ -32,6 +35,26 @@ class DialogTest final : public QObject
     MarkdownEditor *editor=nullptr;
     QTabBar *tabs=nullptr;
     int waiting=0;
+
+    bool eventFilter(QObject *obj,QEvent *event) override
+    {
+        if (event->type()==QEvent::Show && obj->objectName()=="messageDialog") {
+            auto *box=qobject_cast<Dialog *>(obj);
+            if (box) {
+                const auto *detail=box->findChild<QTextEdit *>();
+                const auto text=box->windowTitle()+" "+(detail ? detail->toPlainText() : QString{});
+                // A write failure can open a second dialog after the save
+                // checklist closes. Report it instead of blocking the suite.
+                QTimer::singleShot(3000,box,[box,text]{
+                    if (box->isVisible()) {
+                        box->reject();
+                        QFAIL(qPrintable(text));
+                    }
+                });
+            }
+        }
+        return QObject::eventFilter(obj,event);
+    }
 
     static QPushButton *button(QWidget *box,const QString &name)
     {
@@ -95,6 +118,7 @@ private slots:
         QVERIFY(sandbox.isValid());
         qApp->setOrganizationName("InkkTests");
         qApp->setApplicationName("DialogTest");
+        qApp->installEventFilter(this);
         installInterfaceStyle();
         qApp->setFont(interfaceFont());
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -438,6 +462,41 @@ private slots:
         QCOMPARE(editor->source(),"disk changed");
         QVERIFY(editor->document()->isModified());
     }
+
+#ifdef Q_OS_WIN
+    void failedBatchSaveDoesNotCloseAnyFile()
+    {
+        const auto a=sandbox.filePath("before-lock.md");
+        const auto b=sandbox.filePath("held-by-reader.md");
+        const auto c=sandbox.filePath("still-open.md");
+        modified(a);
+        modified(b);
+        put(c,"unmodified");
+        QVERIFY(window->openPath(c));
+        auto *front=editor->document();
+        const auto native=QDir::toNativeSeparators(b);
+        const auto lock=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,
+                                    FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,0,nullptr);
+        QVERIFY(lock!=INVALID_HANDLE_VALUE);
+        const auto release=qScopeGuard([lock]{CloseHandle(lock);});
+        next("saveChanges",[&](Dialog *box){
+            next("messageDialog",[](Dialog *message){
+                auto *detail=message->findChild<QTextEdit *>("dialogText");
+                QVERIFY(detail && detail->toPlainText().contains("held-by-reader.md"));
+                button(message,"Primary")->click();
+            });
+            button(box,"Primary")->click();
+        });
+        run("closeAll");
+        QCOMPARE(tabs->count(),3);
+        QCOMPARE(editor->document(),front);
+        QCOMPARE(contents(a),"disk changed");
+        QCOMPARE(contents(b),"disk");
+        QVERIFY(window->openPath(b));
+        QCOMPARE(editor->source(),"disk changed");
+        QVERIFY(editor->document()->isModified());
+    }
+#endif
 
     void closingOtherTabsIsOneDecision()
     {

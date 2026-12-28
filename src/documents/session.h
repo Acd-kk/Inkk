@@ -20,6 +20,7 @@ struct Note
     int cursor = 0;
     int anchor = 0;
     int scroll = 0;
+    int horizontalScroll = 0;
     int previewScroll = 0;
     int previewAnchor = 0;
     int previewCursor = 0;
