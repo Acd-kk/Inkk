@@ -33,6 +33,7 @@ struct WritingStyle {
 QStringList families();
 inline constexpr int DefaultFamily = 8;
 Theme themeFor(bool dark, int family = DefaultFamily, const QString &customFile = {});
+bool systemUsesDarkTheme();
 QFont interfaceFont(const QString &family = {}, int pixels = 14);
 
 } // namespace inkk

@@ -216,7 +216,8 @@ private slots:
             QCOMPARE(slider->value(),172);
             QCOMPARE(font->currentIndex(),chosen);
             QTest::mouseClick(slider,Qt::LeftButton,Qt::NoModifier,QPoint(slider->width()*3/4,slider->height()/2));
-            QVERIFY(slider->value()>=200 && slider->value()<212);
+            QVERIFY2(slider->value()>=200 && slider->value()<212,
+                     qPrintable(QString("75% click gave %1 at width %2").arg(slider->value()).arg(slider->width())));
             QCOMPARE(line->value(),slider->value());
             line->setValue(189);
             QCOMPARE(slider->value(),189);
@@ -680,7 +681,10 @@ private slots:
                         const auto max=area->horizontalScrollBar()->maximum();
                         QVERIFY2(!max,qPrintable(QString("page %1 at %2, clipped by %3").arg(i).arg(sz.width()).arg(max)));
                         for (auto *check : area->findChildren<QCheckBox *>()) {
-                            QVERIFY2(check->height()>=check->heightForWidth(check->width()),qPrintable(check->text()));
+                            const int required=check->heightForWidth(check->width());
+                            QVERIFY2(check->height()>=required,
+                                     qPrintable(QString("%1 at %2 px, %3 x %4 needs height %5")
+                                         .arg(check->text()).arg(sz.width()).arg(check->width()).arg(check->height()).arg(required)));
                         }
                     }
                     for (int j=0;j<pages->count();++j)

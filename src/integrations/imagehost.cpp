@@ -43,7 +43,7 @@ ImageHost ImageHost::load()
     c.publicRoot = s.value("uploads/public").toString();
     c.prefix = s.value("uploads/prefix","inkk").toString();
     c.virtualHost = s.value("uploads/virtual").toBool();
-    if (!c.key.isEmpty()) c.secret = vault::read("uploads",c.account());
+    if (!c.key.isEmpty()) c.secret=vault::read("uploads",c.account(),s.value("uploads/remember").toBool());
     return c;
 }
 

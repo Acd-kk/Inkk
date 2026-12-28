@@ -19,20 +19,19 @@ namespace {
 bool inside(const QString &path,const QString &root)
 {
     if (root.isEmpty() || path.isEmpty()) return false;
-#ifdef Q_OS_WIN
-    constexpr auto sensitivity=Qt::CaseInsensitive;
-#else
-    constexpr auto sensitivity=Qt::CaseSensitive;
-#endif
-    return !root.compare(path,sensitivity) || path.startsWith(root+'/',sensitivity);
+    return !root.compare(path,pathCase) || path.startsWith(root+'/',pathCase);
 }
 
 bool validName(const QString &s)
 {
+#ifdef Q_OS_WIN
     static const QRegularExpression bad(R"re([\\/:*?"<>|\x00-\x1f])re");
     static const QRegularExpression device(R"(^(con|nul|prn|aux|com\d|lpt\d)(\.|$))",
                                              QRegularExpression::CaseInsensitiveOption);
     return !s.isEmpty() && !s.endsWith('.') && !bad.match(s).hasMatch() && !device.match(s).hasMatch();
+#else
+    return !s.isEmpty() && s!="." && s!=".." && !s.contains('/') && !s.contains(QChar::Null);
+#endif
 }
 // Keep a rejected name editable. Selecting the stem avoids changing a
 // Markdown extension when the user starts typing immediately after F2.
@@ -60,7 +59,7 @@ bool requestName(QWidget *owner,const QString &title,const QString &label,const 
     QObject::connect(submit,&QPushButton::clicked,&box,[&]{
         const auto value=name->text().trimmed();
         const QString problem=validName(value) ? commit(value)
-            : MainWindow::tr("名称不能包含路径分隔符、保留字符或末尾的句点。");
+            : MainWindow::tr("名称不可用，请检查路径分隔符和保留字符。");
         if (problem.isEmpty()) box.accept();
         else {
             box.setError(problem);

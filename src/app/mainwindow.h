@@ -41,6 +41,7 @@ class MainWindow final : public QMainWindow
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     bool openPath(const QString &path, bool reading = false);
+    void openExternalFile(const QString &path);
     void resumeSession();
 
 protected:
@@ -68,6 +69,7 @@ private:
     void arrangeTabs();
     QWidget *buildNotice();
     void registerActions();
+    void quitApplication();
     void createMenus();
     void format(Command cmd);
     void preferences(int page = 0);

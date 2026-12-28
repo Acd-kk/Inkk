@@ -21,16 +21,43 @@ QDomElement rootOf(const QByteArray &xml)
     if (xml.isEmpty()) return {};
     QXmlStreamReader reader(xml);
     int depth=0, nodes=0;
+#if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
+    // Qt 6.4's DOM discards whitespace-only nodes, including a space
+    // between separately formatted Word, PowerPoint or spreadsheet runs.
+    QList<QPair<int,QString>> spaces;
+    int textIndex=-1;
+    bool inText=false;
+#endif
     while (!reader.atEnd()) {
         const auto token=reader.readNext();
         if (token==QXmlStreamReader::DTD || token==QXmlStreamReader::EntityReference) return {};
         if (reader.isStartElement() && (++depth>72 || ++nodes>200000)) return {};
         if (reader.isEndElement()) --depth;
+#if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
+        if (reader.isStartElement()) {
+            inText=reader.name()==u"t";
+            if (inText) ++textIndex;
+        } else if (reader.isEndElement()) inText=false;
+        else if (inText && reader.isCharacters() && reader.isWhitespace())
+            spaces.append({textIndex,reader.text().toString()});
+#endif
     }
     if (reader.hasError()) return {};
     QDomDocument doc;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     if (!doc.setContent(xml,QDomDocument::ParseOptions(QDomDocument::ParseOption::UseNamespaceProcessing) |
                        QDomDocument::ParseOption::PreserveSpacingOnlyNodes)) return {};
+#else
+    if (!doc.setContent(xml,true)) return {};
+    // Collect nodes before mutating the document. Each modification
+    // invalidates the live QDomNodeList.
+    const auto runs=doc.elementsByTagName("t");
+    QList<QDomNode> emptyRuns;
+    for (const auto &space : spaces) emptyRuns.append(runs.item(space.first));
+    for (int i=0;i<emptyRuns.size();++i)
+        if (!emptyRuns[i].isNull() && !emptyRuns[i].hasChildNodes())
+            emptyRuns[i].appendChild(doc.createTextNode(spaces[i].second));
+#endif
     return doc.documentElement();
 }
 

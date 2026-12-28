@@ -27,11 +27,10 @@ GraphModel linksFor(const Library &library,const QString &active,const QString &
         if (isMarkdown(file.path)) files.append(file);
     const NoteLinks lookup(files);
     QSet<int> selected;
-    const auto key = active.toCaseFolded();
     int focus = -1;
     for (int i=0;i<files.size();++i) {
         const auto &e = files[i];
-        const bool current = e.path.toCaseFolded()==key;
+        const bool current = e.path.compare(active,pathCase)==0;
         if (current) focus=i;
         all.vertices.append({e.title,e.path,{},0,false,current});
     }
@@ -371,7 +370,7 @@ void GraphPanel::display(const Library &input,const QString &name,const Theme &c
     canvas->theme = theme;
     canvas->update();
     local->setEnabled(std::any_of(library.files.cbegin(),library.files.cend(),[&](const Entry &e) {
-        return isMarkdown(e.path) && e.path.compare(name,Qt::CaseInsensitive)==0;
+        return isMarkdown(e.path) && e.path.compare(name,pathCase)==0;
     }));
     open->setVisible(library.root.isEmpty());
     refresh();

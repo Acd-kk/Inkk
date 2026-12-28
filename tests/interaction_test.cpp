@@ -242,7 +242,14 @@ private slots:
         auto *first=recent->actions().first();
         QVERIFY(first->text().contains("&&"));
         QVERIFY(first->toolTip().endsWith("notes & drafts.md"));
-        QTest::mouseClick(recent,Qt::LeftButton,{},recent->actionGeometry(first).center());
+        QVERIFY(QTest::qWaitForWindowExposed(recent));
+        const auto row=recent->actionGeometry(first);
+        // Move into the submenu like a pointer would. Qt can dismiss an
+        // immediate stationary click as a repeat of the opening gesture.
+        for (int i=1;i<=12 && recent->activeAction()!=first;++i)
+            QTest::mouseMove(recent->windowHandle(),{row.left()+i*row.width()/24,row.center().y()});
+        QCOMPARE(recent->activeAction(),first);
+        QTest::mouseClick(recent,Qt::LeftButton,{},row.center());
         QTRY_COMPARE(editor->source(),"# File menu");
         QVERIFY(!recent->isVisible());
     }
@@ -385,7 +392,7 @@ private slots:
         auto *third=editor->document();
         tabs->moveTab(2,0);
         QCOMPARE(editor->document(),third);
-        QTest::keyClick(editor,Qt::Key_Left,Qt::AltModifier);
+        QTest::keySequence(editor,action("back")->shortcut());
         QCOMPARE(editor->document(),second);
         QTest::mouseClick(button("back"),Qt::LeftButton);
         QCOMPARE(editor->document(),first);
@@ -473,7 +480,8 @@ private slots:
         QVERIFY(fullyVisible());
 
         w->resize(600,440);
-        for (const auto &topic : {QString("录音"),QString("旅行")}) {
+        // A native title bar leaves room for one more tab on Linux and macOS.
+        for (const auto &topic : {QString("录音"),QString("旅行"),QString("随笔")}) {
             QFile file(sandbox.filePath(topic+"-写在十二月最后一场雨之前的备忘录.md"));
             QVERIFY(file.open(QIODevice::WriteOnly));
             file.write("notes");
@@ -632,7 +640,7 @@ private slots:
         QVERIFY(preview->isVisible() && preview->hasFocus());
         QVERIFY(!action("bold")->isEnabled());
         QTest::keyClick(preview,Qt::Key_B,Qt::ControlModifier);
-        QTest::keyClick(preview,Qt::Key_H,Qt::ControlModifier);
+        QTest::keySequence(preview,action("replace")->shortcut());
         QVERIFY(!editor->isVisible());
         run("find");
         q->setText("morning");

@@ -44,7 +44,9 @@ function New-InkkSourceArchive {
     $zip = [IO.Compression.ZipFile]::Open($OutputFile,[IO.Compression.ZipArchiveMode]::Create)
     try {
         $entries = [Collections.Generic.List[string]]::new()
-        foreach ($name in @('.gitignore','CMakeLists.txt','README.md')) { $entries.Add($name) }
+        foreach ($name in @('.gitignore','.gitattributes','.github/workflows/desktop.yml','CMakeLists.txt','README.md')) {
+            $entries.Add($name)
+        }
         $dirs = [Collections.Generic.Stack[string]]::new()
         foreach ($name in @('src','docs','resources','translations','tests','scripts')) { $dirs.Push($name) }
         while ($dirs.Count) {
@@ -55,11 +57,24 @@ function New-InkkSourceArchive {
                 $child = "$relative/$($item.Name)"
                 if ($item.PSIsContainer) { $dirs.Push($child) }
                 elseif ($item.Extension -in @('.cpp','.h','.py','.ps1','.nsi','.md','.toml','.ts','.js','.cjs',
-                       '.json','.ico','.svg','.rc','.png','.txt')) { $entries.Add($child) }
+                       '.json','.ico','.icns','.svg','.rc','.png','.txt','.in','.desktop','.sh')) { $entries.Add($child) }
             }
         }
+        # ZIP's DOS timestamps have no time zone. A recent file packed in
+        # UTC+8 can otherwise be in the future on a Linux or macOS builder
+        # and make Ninja regenerate its manifest indefinitely.
+        $stamp = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
         foreach ($name in ($entries | Sort-Object)) {
-            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $Project $name),"Inkk/$name")
+            $entry = $zip.CreateEntry("Inkk/$name")
+            $entry.LastWriteTime = $stamp
+            if ($name.EndsWith('.sh') -and $entry.PSObject.Properties['ExternalAttributes']) {
+                $entry.ExternalAttributes = 0x81ed -shl 16
+            }
+            $inputFile = [IO.File]::OpenRead((Join-Path $Project $name))
+            try {
+                $output = $entry.Open()
+                try { $inputFile.CopyTo($output) } finally { $output.Dispose() }
+            } finally { $inputFile.Dispose() }
         }
     } finally {
         $zip.Dispose()

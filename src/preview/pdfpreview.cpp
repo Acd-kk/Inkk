@@ -12,6 +12,8 @@
 #include <shcore.h>
 #include <wrl/client.h>
 #include <winstring.h>
+#elif defined(INKK_PDF_PREVIEW)
+#include <QPdfDocument>
 #endif
 
 namespace inkk {
@@ -141,6 +143,23 @@ FilePreview loadPdfPage(const QString &path,int page)
     result.kind=PreviewKind::Pdf;
 #ifdef Q_OS_WIN
     if (pdfabi::render(path,page,result)) return result;
+#elif defined(INKK_PDF_PREVIEW)
+    // Each background task owns its document, including the backing file.
+    QPdfDocument pdf(nullptr);
+    if (pdf.load(path)==QPdfDocument::Error::None && pdf.pageCount()>0 && pdf.pageCount()<=1000000) {
+        const int index=qBound(0,page,pdf.pageCount()-1);
+        const auto size=pdf.pagePointSize(index);
+        if (std::isfinite(size.width()) && std::isfinite(size.height()) &&
+            size.width()>=1 && size.height()>=1) {
+            const auto target=size.scaled(1800,2500,Qt::KeepAspectRatio).toSize().expandedTo({1,1});
+            result.page=pdf.render(index,target);
+            if (!result.page.isNull()) {
+                result.pages=pdf.pageCount();
+                result.pageNumber=index;
+                return result;
+            }
+        }
+    }
 #else
     Q_UNUSED(path)
     Q_UNUSED(page)

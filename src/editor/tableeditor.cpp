@@ -2,6 +2,7 @@
 #include "paperlayout.h"
 #include "markdown/tableops.h"
 #include "ui/dialog.h"
+#include "ui/shortcuts.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -294,7 +295,7 @@ void MarkdownEditor::showTableEditor(int line, QPoint pos)
     add(tr("居中"), [&] { apply(Qt::AlignHCenter); });
     add(tr("右对齐"), [&] { apply(Qt::AlignRight); });
     column->addWidget(grid, 1);
-    auto *hint = new QLabel(tr("拖动行列标题可排序，拖动边界调整大小。Ctrl 或 Shift 可多选。"));
+    auto *hint = new QLabel(tr("拖动行列标题可排序，拖动边界调整大小。%1 或 Shift 可多选。").arg(shortcuts::primary));
     hint->setObjectName("status");
     column->addWidget(hint);
     auto *copy = dialog.addButton(Dialog::Extra,tr("复制 Markdown"));

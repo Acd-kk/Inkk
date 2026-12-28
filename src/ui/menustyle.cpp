@@ -97,7 +97,8 @@ public:
         // Leave the combobox itself visible so it can also dismiss its list.
         if (hint==SH_ComboBox_Popup) return 0;
         if (hint == SH_Menu_SupportsSections || hint == SH_Menu_Scrollable) return 1;
-        if (hint==SH_Slider_AbsoluteSetButtons && widget && widget->property("valueSlider").toBool())
+        // Older QSlider versions query this hint without passing the widget.
+        if (hint==SH_Slider_AbsoluteSetButtons && (!widget || widget->property("valueSlider").toBool()))
             return Qt::LeftButton | Qt::MiddleButton;
         return QProxyStyle::styleHint(hint,option,widget,data);
     }

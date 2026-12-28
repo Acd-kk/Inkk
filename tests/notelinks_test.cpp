@@ -138,6 +138,35 @@ private slots:
         QCOMPARE(linksFor(library,from,{},false,false).edges.size(),2);
     }
 
+    void pathCaseAndAliases()
+    {
+        const auto make=[&](QString path,QString text){return indexText(root+"/"+path,path,text);};
+        QList<Entry> files{
+            make("Docs/Note.md","# Study Guide"),
+            make("source/Start.md","[read](../Docs/Note.md)"),
+        };
+#ifndef Q_OS_WIN
+        files.append(make("docs/Note.md","# Other"));
+#endif
+        const NoteLinks index(files);
+        const auto from=files[1].path;
+        QCOMPARE(index.resolve(from,"../Docs/Note.md"),0);
+        QCOMPARE(index.resolve(from,"Docs/Note"),0);
+        QCOMPARE(index.resolve(from,"study guide"),0);
+        QCOMPARE(index.connections(0).incoming.size(),1);
+#ifdef Q_OS_WIN
+        QCOMPARE(index.resolve(from,"../DOCS/NOTE.MD"),0);
+        QCOMPARE(index.resolve(from,"docs/note"),0);
+#else
+        QCOMPARE(index.resolve(from,"../docs/Note.md"),2);
+        QCOMPARE(index.resolve(from,"docs/Note"),2);
+        QCOMPARE(index.resolve(from,"DOCS/NOTE.MD"),-1);
+        QCOMPARE(index.resolve(from,index.reference(from,0)),0);
+        QCOMPARE(index.resolve(from,index.reference(from,2)),2);
+        QVERIFY(index.connections(2).incoming.isEmpty());
+#endif
+    }
+
     void typingContext()
     {
         const auto alias=wikiQuery("在 [[进程|进程管理]] 里",6);

@@ -3,12 +3,21 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <utility>
 
 namespace inkk {
 
 struct Guide {
     QString title;
     QString body;
+
+    Guide(QString name,QString content) : title(std::move(name)),body(std::move(content))
+    {
+#ifdef Q_OS_MACOS
+        body.replace("Ctrl + H","Option + Command + F")
+            .replace("Ctrl + ","Command + ").replace("Alt + ","Option + ");
+#endif
+    }
 };
 
 inline const QList<Guide> &guides()

@@ -66,7 +66,7 @@ MainWindow::NoteSnapshot MainWindow::captureNotes() const
         if (!note->markdown() || note->path.isEmpty()) continue;
         const auto relative = base.isEmpty() ? note->title() : root.relativeFilePath(note->path);
         const auto it = std::find_if(library.files.cbegin(),library.files.cend(),[&](const Entry &e) {
-            return !e.path.compare(note->path,Qt::CaseInsensitive);
+            return !e.path.compare(note->path,pathCase);
         });
         const int index=int(it-library.files.cbegin());
         if (note==active) snapshot.current=index;

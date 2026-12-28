@@ -133,7 +133,7 @@ QString css(const WritingStyle &s)
     auto styles = QStringLiteral(R"css(
 :root{--paper:%1;--ink:%2;--title:%3;--sub:%4;--link:%5;--card:%6;--line:%7;--accent:%8;--code:%9;}
 *{box-sizing:border-box}html{scroll-padding-top:2rem}
-body{margin:0;color:var(--ink);background:var(--paper);font:%10px/%11 %12"Segoe UI","Microsoft YaHei UI",sans-serif}
+body{margin:0;color:var(--ink);background:var(--paper);font:%10px/%11 %12system-ui,"Segoe UI","PingFang SC","Microsoft YaHei UI","Noto Sans CJK SC",sans-serif}
 article{max-width:min(%13px,100%);margin:4rem auto 8rem;padding:0 1.6rem;overflow-wrap:anywhere}
 h1,h2,h3,h4,h5,h6{font-weight:600;line-height:1.35;color:var(--title);margin:1em 0 .35em}
 article>:first-child{margin-top:0}h1{font-size:1.625em}h2{font-size:1.375em}h3{font-size:1.2em}
@@ -141,7 +141,7 @@ h4{font-size:1.12em}h5{font-size:1.06em}h6{font-size:1em}
 p{margin:0}p.gap{margin-top:.6em}
 a{color:var(--link);text-underline-offset:3px}a:hover{text-decoration-thickness:2px}
 strong{color:var(--title)}del,.missing,.footnote{color:var(--sub)}.footnote{font-size:.85em;margin:.5em 0}
-code,pre{font-family:%14"Cascadia Mono",Consolas,monospace;font-size:.94em}
+code,pre{font-family:%14ui-monospace,"Cascadia Mono",Consolas,Menlo,"Noto Sans Mono CJK SC",monospace;font-size:.94em}
 code{padding:.1em .32em;border-radius:4px;background:var(--code);color:var(--link)}
 pre{padding:.7em 1em 1em;border-radius:10px;background:var(--card);white-space:pre-wrap;overflow-wrap:anywhere}
 pre code{padding:0;color:inherit;background:none}pre small{display:block;color:var(--sub);border-bottom:1px solid var(--line);padding:0 0 .4em;margin-bottom:.6em}

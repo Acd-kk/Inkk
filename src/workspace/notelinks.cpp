@@ -9,6 +9,11 @@
 
 namespace inkk {
 namespace {
+QString pathKey(const QString &name)
+{
+    return pathCase==Qt::CaseInsensitive ? name.toCaseFolded() : name;
+}
+
 QString decoded(const QString &value)
 {
     return QUrl::fromPercentEncoding(value.toUtf8()).trimmed();
@@ -87,8 +92,8 @@ NoteLinks::NoteLinks(const QList<Entry> &entries) : files(entries)
     for (int i=0;i<files.size();++i) {
         const auto &e = files.at(i);
         if (e.path.isEmpty()) continue;
-        paths.insert(e.path.toCaseFolded(),i);
-        if (!e.relative.isEmpty()) relative.insert(e.relative.toCaseFolded(),i);
+        paths.insert(pathKey(e.path),i);
+        if (!e.relative.isEmpty()) relative.insert(pathKey(e.relative),i);
         if (!isMarkdown(e.path)) {
             otherNames.insert(e.title.toCaseFolded(),i);
             continue;
@@ -104,7 +109,7 @@ NoteLinks::NoteLinks(const QList<Entry> &entries) : files(entries)
 
 int NoteLinks::resolve(const QString &from,const QString &target) const
 {
-    auto ref = decoded(target.section('#',0,0)).replace('\\','/').toCaseFolded();
+    const auto ref = pathKey(decoded(target.section('#',0,0)).replace('\\','/'));
     // The fragment has already been removed. A leading %23 belongs to the
     // filename and must not become a second fragment separator after decoding.
     if (!ref.startsWith('#') && !isNoteTarget(ref)) return -1;
@@ -115,11 +120,13 @@ int NoteLinks::resolve(const QString &from,const QString &target) const
         return map.value(key+".md",exact);
     };
     if (!from.isEmpty()) {
-        const auto near = QDir::cleanPath(QFileInfo(from).absoluteDir().filePath(ref)).toCaseFolded();
+        const auto near = pathKey(QDir::cleanPath(QFileInfo(from).absoluteDir().filePath(ref)));
         if (const int i=lookup(paths,near); i>=0) return i;
     }
     if (const int i=lookup(relative,QDir::cleanPath(ref)); i>=0) return i;
-    return names.value(ref,otherNames.value(ref,-1));
+    // Titles and aliases are case insensitive even on case-sensitive file systems.
+    const auto alias=ref.toCaseFolded();
+    return names.value(alias,otherNames.value(alias,-1));
 }
 
 QString NoteLinks::reference(const QString &from,int index) const

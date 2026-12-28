@@ -4,14 +4,20 @@
 #include "assistant/assistantpanel.h"
 #include "markdown/markdowncommands.h"
 #include "editor/markdowneditor.h"
+#include "integrations/desktop.h"
 #include "preview/markdownpreview.h"
 #include "ui/searchbar.h"
+#include "ui/shortcuts.h"
 #include "ui/workspacetree.h"
 
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
 #include <QDir>
+#include <QLineEdit>
 #include <QMenu>
+#include <QMenuBar>
+#include <QPlainTextEdit>
 #include <QStackedWidget>
 #include <QProcess>
 #include <QCoreApplication>
@@ -94,10 +100,10 @@ void MainWindow::registerActions()
     for (const auto &ext : QStringList{"pdf","docx","html","png"})
         add("export."+ext,tr("导出 %1…").arg(ext.toUpper()),{},[this,ext]{ publish(ext); });
     add("close",tr("关闭标签页"),"Ctrl+W",[this]{ closeTab(tabs->currentIndex()); });
-    add("back",tr("后退"),"Alt+Left",[this]{navigate(-1);})->setEnabled(false);
-    add("forward",tr("前进"),"Alt+Right",[this]{navigate(1);})->setEnabled(false);
-    add("nextTab",tr("下一个标签页"),"Ctrl+Tab",[this]{ switchTab((tabs->currentIndex()+1)%notes.size()); });
-    add("prevTab",tr("上一个标签页"),"Ctrl+Shift+Tab",[this]{
+    add("back",tr("后退"),shortcuts::back,[this]{navigate(-1);})->setEnabled(false);
+    add("forward",tr("前进"),shortcuts::forward,[this]{navigate(1);})->setEnabled(false);
+    add("nextTab",tr("下一个标签页"),shortcuts::nextTab,[this]{ switchTab((tabs->currentIndex()+1)%notes.size()); });
+    add("prevTab",tr("上一个标签页"),shortcuts::prevTab,[this]{
         switchTab((tabs->currentIndex()+notes.size()-1)%notes.size());
     });
     add("closeFolder",tr("关闭工作区"),{},[this] {
@@ -128,7 +134,7 @@ void MainWindow::registerActions()
         if (search->isHidden()) findText();
         else search->step(true);
     });
-    add("replace",tr("替换"),"Ctrl+H",[this]{ findText(true); });
+    add("replace",tr("替换"),shortcuts::replace,[this]{ findText(true); });
     add("drafts",tr("恢复草稿…"),{},[this]{ recoverDrafts(); });
     toggle("autosave",tr("自动保存已命名文件"),{});
     add("edit",tr("写作视图"),"Ctrl+1",[this]{ switchView(Edit); });
@@ -276,6 +282,48 @@ void MainWindow::createMenus()
     auto *help = submenu(moreMenu,"helpMenu",tr("帮助"));
     entries(help,"keys -");
     for (int i = 0; i < guides().size(); ++i) help->addAction(action["guide"+QString::number(i)]);
+
+    // The compact popups remain accessible in the window. Give Cocoa its
+    // own top-level menus, sharing actions and any user-recorded shortcuts.
+    if (QGuiApplication::platformName()!="cocoa") return;
+    auto *file=menuBar()->addMenu(tr("文件"));
+    entries(file,"new newWindow - open folder quick - save saveAs rename export - drafts close");
+    action["preferences"]->setMenuRole(QAction::PreferencesRole);
+    file->addAction(action["preferences"]);
+    auto *quit=file->addAction(Desktop::tr("退出 Inkk"),QKeySequence::Quit,this,&MainWindow::quitApplication);
+    quit->setMenuRole(QAction::QuitRole);
+
+    auto *edit=menuBar()->addMenu(tr("编辑"));
+    auto textAction=[edit](const QString &title,QKeySequence::StandardKey key,const char *slot) {
+        const auto target=[key]() -> QWidget * {
+            auto *field=QApplication::focusWidget();
+            if (!qobject_cast<QLineEdit *>(field) && !qobject_cast<QTextEdit *>(field) &&
+                !qobject_cast<QPlainTextEdit *>(field)) return nullptr;
+            if (key!=QKeySequence::Copy && key!=QKeySequence::SelectAll &&
+                field->property("readOnly").toBool()) return nullptr;
+            return field;
+        };
+        auto *item=edit->addAction(title,key,edit,[slot,target] {
+            if (auto *field=target()) QMetaObject::invokeMethod(field,slot,Qt::DirectConnection);
+        });
+        // Leave keyboard handling with the focused field (including table
+        // selection, the search box and the assistant's input).
+        item->setShortcutContext(Qt::WidgetShortcut);
+        QObject::connect(edit,&QMenu::aboutToShow,item,[item,target] { item->setEnabled(target()!=nullptr); });
+    };
+    textAction(tr("撤销"),QKeySequence::Undo,"undo");
+    textAction(tr("重做"),QKeySequence::Redo,"redo");
+    edit->addSeparator();
+    textAction(tr("剪切"),QKeySequence::Cut,"cut");
+    textAction(tr("复制"),QKeySequence::Copy,"copy");
+    textAction(tr("粘贴"),QKeySequence::Paste,"paste");
+    textAction(tr("全选"),QKeySequence::SelectAll,"selectAll");
+    entries(edit,"- find replace findNext findPrevious fullSearch - palette");
+    entries(menuBar()->addMenu(tr("插入")),"insert link image upload imageHost");
+    entries(menuBar()->addMenu(tr("格式")),"bold italic underline strike highlight code - body h1 h2 h3 h4 h5 h6 - bullet number task quote codeBlock rule");
+    entries(menuBar()->addMenu(tr("视图")),"edit source split preview - panel files outline links jumpHeading toolbar graph - paragraph typewriter focus - larger smaller resetSize theme");
+    entries(menuBar()->addMenu(tr("写作助手")),"assistant rewrite - assistantConfig");
+    menuBar()->addMenu(tr("帮助"))->addActions(help->actions());
 }
 
 } // namespace inkk

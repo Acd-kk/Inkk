@@ -1,4 +1,4 @@
-# Run with only text fixtures inside a private, disposable build directory.
+# Stage updates and the source archive inside a private build directory.
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 . (Join-Path $project 'scripts\release-files.ps1')
@@ -75,5 +75,19 @@ Assert-InkkContents 'Inkk/my notes.md' 'do not change'
 foreach ($bad in @('../draft.md','Inkk/photo.png','Inkk/../Inkk.exe','Inkk/profile/settings.ini','Inkk-source-old.zip')) {
     if (Test-InkkPackageName $bad) { throw "Accepted an unmanaged file: $bad" }
 }
+$archive = Join-Path $workspace 'sources.zip'
+New-InkkSourceArchive -Project $project -OutputFile $archive
+$sources = [IO.Compression.ZipFile]::OpenRead($archive)
+try {
+    foreach ($path in @('CMakeLists.txt','scripts/build-unix.sh','resources/inkk.svg',
+                       'resources/linux/org.inkk.Inkk.desktop','resources/macos/Inkk.icns',
+                       'resources/macos/Info.plist.in','.github/workflows/desktop.yml')) {
+        $entry = $sources.GetEntry("Inkk/$path")
+        if (!$entry -or !$entry.Length) { throw "Missing portable source: $path" }
+        if ($entry.LastWriteTime.DateTime -gt [DateTime]::UtcNow.AddHours(-12)) {
+            throw "Source may unpack with a future timestamp: $path"
+        }
+    }
+} finally { $sources.Dispose() }
 Remove-InkkScratch -Project $project -Folder $workspace
-Write-Host 'Single-release updates and recovery verified.'
+Write-Host 'Single-release updates, recovery and portable sources verified.'

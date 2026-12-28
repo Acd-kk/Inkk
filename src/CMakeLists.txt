@@ -4,6 +4,8 @@ target_sources(inkk_core PRIVATE
     app/actions.cpp
     app/drawer.cpp
     app/fileactions.cpp
+    app/fileopenevents.cpp
+    app/fileopenevents.h
     app/insert.cpp
     app/language.cpp
     app/language.h
@@ -109,6 +111,7 @@ target_sources(inkk_core PRIVATE
     ui/resultdelegate.h
     ui/searchbar.cpp
     ui/searchbar.h
+    ui/shortcuts.h
     ui/theme.cpp
     ui/theme.h
     ui/workspacetree.cpp

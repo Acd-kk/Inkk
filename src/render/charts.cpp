@@ -565,7 +565,7 @@ Figure Chart::gantt() const
     if (tasks.isEmpty()) return invalid();
     auto date=[&](const QString &s) {
         auto dt=QDateTime::fromString(s,format);
-        dt.setTimeZone(QTimeZone::UTC);
+        dt.setTimeZone(QTimeZone::utc());
         return dt;
     };
     for (int pass=0;pass<=tasks.size();++pass) {
@@ -585,7 +585,7 @@ Figure Chart::gantt() const
                     if (!ready) continue;
                     task.a=start;
                 } else if (task.start.isEmpty()) {
-                    if (!i) task.a=QDateTime(QDate::currentDate(),QTime(0,0),QTimeZone::UTC);
+                    if (!i) task.a=QDateTime(QDate::currentDate(),QTime(0,0),QTimeZone::utc());
                     else {
                         if (!tasks[i-1].b.isValid()) continue;
                         task.a=tasks[i-1].b;

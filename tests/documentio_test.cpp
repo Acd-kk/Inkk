@@ -4,6 +4,9 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
 
 using namespace inkk;
 
@@ -12,6 +15,25 @@ class DocumentIoTest : public QObject
     Q_OBJECT
 
 private slots:
+#ifdef Q_OS_UNIX
+    void rejectNamedPipe()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto path=root.filePath("pipe.md");
+        QCOMPARE(::mkfifo(QFile::encodeName(path).constData(),0600),0);
+        TextFile file{"preserve"};
+        QString error;
+        QVERIFY(!isTextFile(path));
+        QVERIFY(!readFile(path,file,error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(file.text,"preserve");
+        QVERIFY(!writeFile(path,file,error));
+        QVERIFY(changedOnDisk(path,{}));
+        QVERIFY(!QFileInfo(path).isFile());
+    }
+#endif
+
     void roundTrip_data()
     {
         QTest::addColumn<QByteArray>("bytes");
@@ -29,11 +51,11 @@ private slots:
         QTest::newRow("utf16be mixed") << QByteArray::fromHex("feff4e2d000d000ad83ddcdd000a0061")
             << QStringLiteral("中\n📝\na") << QStringLiteral("CRLF") << true;
         QTest::newRow("utf16 empty") << QByteArray::fromHex("fffe") << QString() << lf << true;
-#ifdef Q_OS_WIN
         QTest::newRow("gbk chinese") << QByteArray::fromHex("d6d0cec40d0acec4b1be0a")
             << QStringLiteral("中文\n文本\n") << QStringLiteral("CRLF") << false;
         QTest::newRow("gbk single") << QByteArray::fromHex("d6d0") << QStringLiteral("中") << lf << false;
-#endif
+        QTest::newRow("gb18030 long") << QByteArray::fromHex("d6d0cec4").repeated(8193)
+            << QStringLiteral("中文").repeated(8193) << lf << false;
         QTest::newRow("single line") << title.toUtf8() << title << lf << false;
         QTest::newRow("lf") << title.toUtf8() + "\n\n" << title + QStringLiteral("\n\n") << lf << false;
         QTest::newRow("crlf and bom") << bom + title.toUtf8() + "\r\n\r\nbody"
@@ -91,7 +113,6 @@ private slots:
         QVERIFY(readFile(file.fileName(),text,error));
         QCOMPARE(encodingName(text),"UTF-16 BE");
         QVERIFY(text.text.endsWith("📝"));
-#ifdef Q_OS_WIN
         write(QByteArray(8189,'x')+QByteArray::fromHex("d6d0cec4"));
         QVERIFY(isTextFile(file.fileName()));
         QVERIFY(readFile(file.fileName(),text,error));
@@ -103,7 +124,6 @@ private slots:
         QVERIFY(readFile(file.fileName(),edited,error));
         QCOMPARE(edited.text,text.text);
         QCOMPARE(edited.encoding,TextEncoding::Gb18030);
-#endif
         write(QByteArray(8400,'x')+QByteArray(1,'\0'));
         QVERIFY(!readFile(file.fileName(),text,error));
         QVERIFY(text.text.endsWith("📝"));
@@ -166,6 +186,7 @@ private slots:
         QTest::newRow("invalid utf8") << QByteArray::fromHex("c328");
         QTest::newRow("truncated utf8") << QByteArray::fromHex("61e4b8");
         QTest::newRow("invalid after bom") << QByteArray::fromHex("efbbbfd6d0cec4");
+        QTest::newRow("truncated gb18030") << QByteArray::fromHex("d6d0cec48130");
         QTest::newRow("overlong") << QByteArray::fromHex("c080");
         QTest::newRow("truncated utf16") << QByteArray::fromHex("fffe610062");
         QTest::newRow("lone surrogate utf16") << QByteArray::fromHex("feffd83d");

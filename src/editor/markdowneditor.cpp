@@ -3,6 +3,7 @@
 #include "paperlayout.h"
 #include "render/pagemetrics.h"
 #include "documents/session.h"
+#include "ui/shortcuts.h"
 
 #include <QApplication>
 #include <QAction>
@@ -134,7 +135,6 @@ void MarkdownEditor::configure(const WritingStyle &next, const QString &base, bo
     typewriter = centered;
     autoPair = pairs;
     const bool modified = document()->isModified();
-    setFont(visual ? style.body() : style.mono(style.size));
     updatePage();
     document()->setModified(modified);
     if (typewriter)
@@ -152,6 +152,9 @@ void MarkdownEditor::updatePage()
     const auto before=paper->rectFor(row);
     const qreal within=(y-before.top())/qMax(1.,before.height());
     const auto font = visual ? style.body() : style.mono(style.size);
+    // Changing the widget font can reflow QTextEdit immediately. Capture
+    // the old scroll anchor before either font or viewport margins change.
+    if (this->font()!=font) setFont(font);
     if (document()->defaultFont() != font)
         document()->setDefaultFont(font);
     // Leave a gutter for the contextual block grip and a centered writing column.
@@ -853,8 +856,8 @@ void MarkdownEditor::showBlockTools(const QPoint &point, int line)
     auto *copy = menu.addAction(tr("复制块"));
     auto *duplicate = menu.addAction(tr("创建副本"));
     menu.addSeparator();
-    auto *up = menu.addAction(tr("向上移动\tAlt+↑"));
-    auto *down = menu.addAction(tr("向下移动\tAlt+↓"));
+    auto *up = menu.addAction(tr("向上移动\t%1").arg(shortcuts::native(Qt::ALT | Qt::Key_Up)));
+    auto *down = menu.addAction(tr("向下移动\t%1").arg(shortcuts::native(Qt::ALT | Qt::Key_Down)));
     menu.addSeparator();
     auto *remove = menu.addAction(tr("删除块"));
     auto *choice = menu.exec(point);

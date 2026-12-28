@@ -8,7 +8,6 @@
 
 #include <QButtonGroup>
 #include <QPainterPath>
-#include <QStyleHints>
 #include <QGridLayout>
 #include <QApplication>
 #include <QCheckBox>
@@ -23,6 +22,7 @@
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
+#include <QSystemTrayIcon>
 #include <utility>
 
 namespace inkk {
@@ -136,6 +136,7 @@ class WritingOptions final : public QWidget
 public:
     WritingOptions() : grid(new QGridLayout(this))
     {
+        grid->setSizeConstraint(QLayout::SetMinimumSize);
         grid->setContentsMargins(0,0,0,0);
         grid->setHorizontalSpacing(30);
         grid->setVerticalSpacing(6);
@@ -361,6 +362,7 @@ void MainWindow::preferences(int page)
     general->addRow(services);
     section(general,tr("桌面集成"));
     check(general,"tray",tr("关闭窗口时收进系统托盘"));
+    checks["tray"]->setEnabled(QSystemTrayIcon::isSystemTrayAvailable());
 #ifdef Q_OS_WIN
     check(general,"peek",tr("在资源管理器或桌面选中文件，按空格预览"));
     auto *rightClick = new PreferenceSwitch(tr("添加到当前用户的文件夹右键菜单"));
@@ -400,8 +402,7 @@ void MainWindow::preferences(int page)
         box.setError(message);
     });
     auto preview=[&]{
-        const bool night=mode->checkedId()==2 ? qApp->styleHints()->colorScheme()==Qt::ColorScheme::Dark
-                                             : mode->checkedId()==1;
+        const bool night=mode->checkedId()==2 ? systemUsesDarkTheme() : mode->checkedId()==1;
         const auto t=themeFor(night,family->checkedId(),custom->text().trimmed());
         applyTheme(&box,t);
         body->updateNavigation(t);

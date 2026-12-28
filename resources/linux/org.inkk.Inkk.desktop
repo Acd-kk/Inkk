@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=Inkk
+GenericName=Markdown Editor
+GenericName[zh_CN]=Markdown 编辑器
+GenericName[zh_TW]=Markdown 編輯器
+GenericName[ja]=Markdown エディター
+GenericName[ko]=Markdown 편집기
+Comment=Write, preview and export local Markdown documents
+Comment[zh_CN]=撰写、预览和导出本地 Markdown 文档
+Exec=Inkk %F
+TryExec=Inkk
+Icon=org.inkk.Inkk
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;text/plain;inode/directory;
+Keywords=Markdown;Notes;Writing;
+Actions=NewDocument;
+
+[Desktop Action NewDocument]
+Name=New Document
+Name[zh_CN]=新建文稿
+Name[zh_TW]=新增文件
+Name[ja]=新規書類
+Name[ko]=새 문서
+Exec=Inkk --new

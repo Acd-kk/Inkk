@@ -1,5 +1,6 @@
 #include "assistantpanel.h"
 #include "ui/appearance.h"
+#include "ui/shortcuts.h"
 #include "integrations/desktop.h"
 #include "editor/markdowneditor.h"
 #include "ui/dialog.h"
@@ -128,7 +129,7 @@ AssistantPanel::AssistantPanel(MarkdownEditor *area,QWidget *parent)
     connect(voice,&QToolButton::clicked,this,[this]{platform::dictate(prompt);});
 #endif
     submit = new QPushButton(tr("发送"));
-    submit->setToolTip(tr("发送 · Ctrl+Enter"));
+    submit->setToolTip(tr("发送 · %1").arg(shortcuts::native(Qt::CTRL | Qt::Key_Return)));
     submit->setObjectName("primary");
     sendRow->addWidget(submit);
     split->addWidget(input);

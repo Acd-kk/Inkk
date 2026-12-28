@@ -199,7 +199,9 @@ PreferenceSwitch::PreferenceSwitch(const QString &title) : QCheckBox(title)
 
 QSize PreferenceSwitch::sizeHint() const
 {
-    return {fontMetrics().horizontalAdvance(text())+switchGap,qMax(30,fontMetrics().height()+8)};
+    // Measure the label itself, including glyphs from CJK fallback fonts.
+    const auto label=fontMetrics().size(Qt::TextSingleLine,text());
+    return {label.width()+switchGap,qMax(30,label.height()+8)};
 }
 
 QSize PreferenceSwitch::minimumSizeHint() const

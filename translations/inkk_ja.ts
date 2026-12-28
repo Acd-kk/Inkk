@@ -4,6 +4,10 @@
 <context>
     <name>QObject</name>
     <message>
+        <source>请选择普通文件。</source>
+        <translation>通常のファイルを選択してください。</translation>
+    </message>
+    <message>
         <source>请使用 HTTPS 地址。仅本机服务可使用 HTTP。地址不能含账号、参数或片段。</source>
         <translation>HTTPS を使用してください。HTTP はローカルサービスでのみ使用できます。URL に認証情報、クエリ、フラグメントを含めないでください。</translation>
     </message>
@@ -532,8 +536,8 @@ int main() {
         <translation>API キー</translation>
     </message>
     <message>
-        <source>使用 Windows 凭据管理器保存密钥</source>
-        <translation>Windows 資格情報マネージャーにキーを保存</translation>
+        <source>将密钥保存到系统凭据库</source>
+        <translation>システムの資格情報ストアにキーを保存</translation>
     </message>
     <message>
         <source>仅在点击发送时连接。改动服务地址会清空密钥输入框。未勾选保存时，密钥只在本次运行中使用。</source>
@@ -560,12 +564,12 @@ int main() {
         <translation>削除</translation>
     </message>
     <message>
-        <source>请检查 Windows 凭据管理器。</source>
-        <translation>Windows 資格情報マネージャーを確認してください。</translation>
+        <source>请检查系统凭据存储。</source>
+        <translation>システムの資格情報ストアを確認してください。</translation>
     </message>
     <message>
-        <source>无法写入凭据管理器，请尝试仅在本次使用。</source>
-        <translation>資格情報マネージャーに保存できません。今回のみ使用してみてください。</translation>
+        <source>无法更新密钥，请检查系统凭据库是否可用。</source>
+        <translation>キーを更新できません。システムの資格情報ストアを利用できるか確認してください。</translation>
     </message>
     <message>
         <source>改稿时附加这份规范。文件或模型变化后需重新勾选，可在发送前预览。</source>
@@ -688,8 +692,8 @@ int main() {
         <translation>送信</translation>
     </message>
     <message>
-        <source>发送 · Ctrl+Enter</source>
-        <translation>送信 · Ctrl+Enter</translation>
+        <source>发送 · %1</source>
+        <translation>送信 · %1</translation>
     </message>
     <message>
         <source>全选修改</source>
@@ -1072,6 +1076,34 @@ int main() {
         <translation>一部はファイル名のみ</translation>
     </message>
     <message>
+        <source>编辑</source>
+        <translation>編集</translation>
+    </message>
+    <message>
+        <source>撤销</source>
+        <translation>取り消す</translation>
+    </message>
+    <message>
+        <source>重做</source>
+        <translation>やり直す</translation>
+    </message>
+    <message>
+        <source>剪切</source>
+        <translation>カット</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>コピー</translation>
+    </message>
+    <message>
+        <source>粘贴</source>
+        <translation>ペースト</translation>
+    </message>
+    <message>
+        <source>全选</source>
+        <translation>すべてを選択</translation>
+    </message>
+    <message>
         <source>新建文档</source>
         <translation>新規文書</translation>
     </message>
@@ -1428,8 +1460,8 @@ int main() {
         <translation>すべてのノード、関係、文字を残して Mermaid の構文を修正し、図のソースのみを返してください。</translation>
     </message>
     <message>
-        <source>已应用改稿 · Ctrl+Z 撤销</source>
-        <translation>修正を適用 · Ctrl+Z で元に戻す</translation>
+        <source>已应用改稿 · %1 撤销</source>
+        <translation>修正を適用 · %1 で元に戻す</translation>
     </message>
     <message>
         <source>界面字号 %1 px</source>
@@ -1560,8 +1592,8 @@ int main() {
         <translation>再読み込みに失敗しました</translation>
     </message>
     <message>
-        <source>已重新载入，按 Ctrl+Z 可撤销</source>
-        <translation>再読み込み済み · Ctrl+Z で元に戻す</translation>
+        <source>已重新载入，按 %1 可撤销</source>
+        <translation>再読み込み済み · %1 で元に戻す</translation>
     </message>
     <message>
         <source>磁盘文件有变化，已暂停自动保存。</source>
@@ -1954,8 +1986,8 @@ int main() {
         <translation>クイックプレビュー</translation>
     </message>
     <message>
-        <source>名称不能包含路径分隔符、保留字符或末尾的句点。</source>
-        <translation>パス区切り文字、予約文字、末尾のピリオドを含まない名前を入力してください。</translation>
+        <source>名称不可用，请检查路径分隔符和保留字符。</source>
+        <translation>名前にパス区切り文字や予約文字が含まれていないか確認してください。</translation>
     </message>
     <message>
         <source>在这里新建文档</source>
@@ -2362,8 +2394,8 @@ int main() {
         <translation>ホスト名の前にバケット名を付加（仮想ホスト形式）</translation>
     </message>
     <message>
-        <source>将密钥保存在 Windows 凭据管理器</source>
-        <translation>Windows 資格情報マネージャーにキーを保存</translation>
+        <source>将密钥保存到系统凭据库</source>
+        <translation>システムの資格情報ストアにキーを保存</translation>
     </message>
     <message>
         <source>仅「上传图片并插入链接」会发送图片。粘贴和拖入仍在本地处理。访问地址填写已经指向存储桶的 HTTPS 网址，Inkk 不会更改公开权限。</source>
@@ -2386,12 +2418,12 @@ int main() {
         <translation>削除</translation>
     </message>
     <message>
-        <source>无法在凭据管理器中保存密钥。</source>
-        <translation>資格情報マネージャーにキーを保存できません。</translation>
+        <source>无法更新密钥，请检查系统凭据库是否可用。</source>
+        <translation>キーを更新できません。システムの資格情報ストアを利用できるか確認してください。</translation>
     </message>
     <message>
-        <source>请检查 Windows 凭据管理器。</source>
-        <translation>Windows 資格情報マネージャーを確認してください。</translation>
+        <source>请检查系统凭据存储。</source>
+        <translation>システムの資格情報ストアを確認してください。</translation>
     </message>
     <message>
         <source>选择将上传到 %1 的图片</source>
@@ -2534,12 +2566,12 @@ int main() {
         <translation>閉じる</translation>
     </message>
     <message>
-        <source>撤销	Ctrl+Z</source>
-        <translation>元に戻す	Ctrl+Z</translation>
+        <source>撤销	%1</source>
+        <translation>元に戻す	%1</translation>
     </message>
     <message>
-        <source>重做	Ctrl+Y</source>
-        <translation>やり直す	Ctrl+Y</translation>
+        <source>重做	%1</source>
+        <translation>やり直す	%1</translation>
     </message>
     <message>
         <source>上一页</source>
@@ -2605,12 +2637,12 @@ int main() {
         <translation>複製</translation>
     </message>
     <message>
-        <source>向上移动	Alt+↑</source>
-        <translation>上に移動	Alt+↑</translation>
+        <source>向上移动	%1</source>
+        <translation>上に移動	%1</translation>
     </message>
     <message>
-        <source>向下移动	Alt+↓</source>
-        <translation>下に移動	Alt+↓</translation>
+        <source>向下移动	%1</source>
+        <translation>下に移動	%1</translation>
     </message>
     <message>
         <source>删除块</source>
@@ -2685,8 +2717,8 @@ int main() {
         <translation>右揃え</translation>
     </message>
     <message>
-        <source>拖动行列标题可排序，拖动边界调整大小。Ctrl 或 Shift 可多选。</source>
-        <translation>見出しをドラッグして並べ替え、境界をドラッグしてサイズ変更。Ctrl または Shift で複数選択できます。</translation>
+        <source>拖动行列标题可排序，拖动边界调整大小。%1 或 Shift 可多选。</source>
+        <translation>見出しをドラッグして並べ替え、境界をドラッグしてサイズ変更。%1 または Shift で複数選択できます。</translation>
     </message>
     <message>
         <source>复制 Markdown</source>

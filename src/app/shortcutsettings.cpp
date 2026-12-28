@@ -53,7 +53,9 @@ public:
         setAccessibleName(action->text());
         setAccessibleDescription(hint);
         setToolTip(hint);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         setMaximumSequenceLength(1);
+#endif
         setFocusPolicy(Qt::TabFocus);
         setCursor(Qt::PointingHandCursor);
         findChild<QLineEdit *>()->hide();
@@ -143,6 +145,10 @@ protected:
         if (event->key()==Qt::Key_Shift || event->key()==Qt::Key_Control ||
             event->key()==Qt::Key_Alt || event->key()==Qt::Key_Meta || event->key()==Qt::Key_AltGr) return;
         QKeySequenceEdit::keyPressEvent(event);
+#if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
+        // Qt 6.4 otherwise waits a second for a second chord.
+        if (!keySequence().isEmpty()) clearFocus();
+#endif
     }
     void keyReleaseEvent(QKeyEvent *event) override
     {

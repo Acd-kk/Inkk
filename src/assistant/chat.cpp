@@ -103,7 +103,8 @@ ChatConfig ChatConfig::load()
     if (id>=0 && id<=int(Provider::Gemini)) config.provider=Provider(id);
     config.endpoint = settings.value("chat/server").toString();
     config.model = settings.value("chat/model").toString();
-    if (!config.endpoint.isEmpty()) config.token = vault::read("chat",config.account());
+    if (!config.endpoint.isEmpty())
+        config.token=vault::read("chat",config.account(),settings.value("chat/remember").toBool());
     return config;
 }
 
