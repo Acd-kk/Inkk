@@ -13,6 +13,10 @@
 #include <limits>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#elif defined(Q_OS_MACOS)
+#include <CoreFoundation/CFData.h>
+#include <CoreFoundation/CFString.h>
+#include <CoreFoundation/CFStringEncodingExt.h>
 #else
 #include <QScopeGuard>
 #include <cerrno>
@@ -71,6 +75,33 @@ QByteArray toChinese(const QString &text)
     if (!n) return {};
     QByteArray bytes(n,Qt::Uninitialized);
     if (WideCharToMultiByte(chinese,0,data,int(text.size()),bytes.data(),n,nullptr,nullptr)!=n) return {};
+    return bytes;
+}
+#elif defined(Q_OS_MACOS)
+// Apple's iconv can lose supplementary characters on a GB18030 round trip.
+// Use Core Foundation without a substitution byte and verify both directions.
+constexpr CFStringEncoding chinese=kCFStringEncodingGB_18030_2000;
+QString fromChinese(QByteArrayView bytes)
+{
+    if (bytes.isEmpty()) return {};
+    const auto string=CFStringCreateWithBytes(kCFAllocatorDefault,
+        reinterpret_cast<const UInt8 *>(bytes.data()),bytes.size(),chinese,false);
+    if (!string) return {};
+    const auto text=QString::fromCFString(string);
+    CFRelease(string);
+    return text;
+}
+
+QByteArray toChinese(const QString &text)
+{
+    if (text.isEmpty()) return {};
+    const auto string=text.toCFString();
+    if (!string) return {};
+    const auto data=CFStringCreateExternalRepresentation(kCFAllocatorDefault,string,chinese,0);
+    CFRelease(string);
+    if (!data) return {};
+    const auto bytes=QByteArray::fromCFData(data);
+    CFRelease(data);
     return bytes;
 }
 #else

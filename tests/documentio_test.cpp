@@ -54,6 +54,8 @@ private slots:
         QTest::newRow("gbk chinese") << QByteArray::fromHex("d6d0cec40d0acec4b1be0a")
             << QStringLiteral("中文\n文本\n") << QStringLiteral("CRLF") << false;
         QTest::newRow("gbk single") << QByteArray::fromHex("d6d0") << QStringLiteral("中") << lf << false;
+        QTest::newRow("gb18030 supplementary") << QByteArray::fromHex("d6d0cec4953282369439df35")
+            << QStringLiteral("中文𠀀📝") << lf << false;
         QTest::newRow("gb18030 long") << QByteArray::fromHex("d6d0cec4").repeated(8193)
             << QStringLiteral("中文").repeated(8193) << lf << false;
         QTest::newRow("single line") << title.toUtf8() << title << lf << false;
@@ -119,7 +121,7 @@ private slots:
         QCOMPARE(encodingName(text),"GB18030");
         QVERIFY(text.text.endsWith("中文"));
         text.text+=" 📝";
-        QVERIFY(writeFile(file.fileName(),text,error));
+        QVERIFY2(writeFile(file.fileName(),text,error),qPrintable(error));
         TextFile edited;
         QVERIFY(readFile(file.fileName(),edited,error));
         QCOMPARE(edited.text,text.text);

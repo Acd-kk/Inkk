@@ -355,7 +355,10 @@ void MainWindow::showInsertMenu()
     connect(list,&QListWidget::itemClicked,popup,&QDialog::accept);
     connect(query,&QLineEdit::returnPressed,popup,&QDialog::accept);
     connect(popup,&QDialog::accepted,this,[=,this] {
-        editor->setFocus();
+        // The popup can still own the active window when accepted. Restore
+        // the document window before the queued note completion runs.
+        if (QApplication::focusWindow()!=windowHandle()) activateWindow();
+        editor->setFocus(Qt::PopupFocusReason);
         if (!list->currentItem()) {
             editor->insertPlainText("/"+query->text());
             return;
