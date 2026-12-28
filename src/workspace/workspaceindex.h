@@ -1,0 +1,65 @@
+#pragma once
+
+#include <QObject>
+#include <QHash>
+#include <QSet>
+#include <QTimer>
+
+namespace inkk {
+
+struct FileStamp {
+    qint64 bytes = -1, modified = 0;
+    bool operator==(const FileStamp &) const = default;
+};
+
+struct Entry {
+    QString path;
+    QString relative;
+    QString title;
+    QString text;
+    QStringList links;
+    QStringList tags;
+    FileStamp stamp;
+    bool nameOnly = false;
+};
+struct Library {
+    QString root;
+    QList<Entry> files;
+    QStringList folders;
+    bool limited = false;
+    // The directory listing is independent of the full-text search cache.
+    QStringList paths;
+    QSet<QString> deferredFolders;
+    QHash<QString,FileStamp> skipped;
+    int resolve(const QString &from, const QString &reference) const;
+};
+Entry indexText(const QString &path, const QString &relative, const QString &text);
+Library scanFolder(const QString &folder, bool hidden, const Library &previous = {},
+                   const QSet<QString> &invalidated = {});
+
+class WorkspaceIndex final : public QObject
+{
+    Q_OBJECT
+public:
+    explicit WorkspaceIndex(QObject *parent);
+    void open(const QString &folder);
+    void refresh();
+    void fileChanged(const QString &path);
+    void rebuild();
+    void setShowHidden(bool show);
+    QString path() const { return folder; }
+    const Library &library() const { return data; }
+signals:
+    void changed();
+private:
+    void scan();
+    QString folder;
+    QTimer timer;
+    Library data;
+    int revision = 0;
+    bool showHidden = false;
+    bool busy = false, queued = false, force = false;
+    QSet<QString> dirty;
+};
+
+} // namespace inkk

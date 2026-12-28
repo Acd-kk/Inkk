@@ -1,0 +1,135 @@
+
+# Inkk
+
+一款用 Qt 6 Widgets 和 C++20 编写的本地 Markdown 编辑器。平时在排好版的纸面上输入，遇到需要精确调整的语法，按 `Ctrl+Shift+M` 查看同一份源码。
+
+![Inkk 写作视图与文章大纲](docs/editor.png)
+
+## 先写一篇
+
+在 Windows x64 上运行 `dist\Inkk\Inkk.exe`。也可以完整解压 `dist\Inkk-Windows-x64.zip`，或使用当前用户安装包 `dist\Inkk-Setup-x64.exe`。免安装版需要保留同目录的 Qt 动态库和插件。
+
+1. 打开 Inkk 就能输入。在写作视图的空行键入 `/`，预览并插入内容块。按 `Ctrl+N` 另开一篇。
+2. 选中文字使用浮动工具栏，或直接输入 Markdown。按 `Ctrl+S` 保存到自己的目录。
+3. 打开文件夹后，用 `Ctrl+P` 找文件，`Ctrl+Shift+F` 搜索正文，`Ctrl+Shift+G` 查看笔记、链接和标签之间的关系。
+4. 按 `Ctrl+Shift+E` 导出 PDF、Word、独立 HTML 或 PNG 长图。
+
+[使用指南](docs/guide.md) · [与 MarkVerse 的功能对照](docs/markverse.md) · [主题示例](docs/theme.toml) · [依赖与许可说明](docs/third-party.md)
+
+## 工作区
+
+在 Windows 上，拖动窗口的任一边、任一角或右下角的斜线手柄就能调整大小。双击标签栏空白处可以最大化或还原窗口，按住空白处可以移动窗口。
+
+顶部的文档标签可以拖动排序，中键关闭。打开很多文稿时，滚轮能横移标签，右侧的下拉按钮可以列出全部文稿。左侧切换「文件」和「大纲」，拖动分隔线可调宽度。右下角从左到右是写作、源码、分栏、阅读和沉浸写作。
+
+![文件树、标签和编辑区](docs/workspace.png)
+
+文件树列出工作区中的普通文件。可直接阅读和编辑 Go、TypeScript、Vue、JSON、YAML、CSV、TXT 以及 `Makefile`、`LICENSE` 等无扩展名文件。普通文本保留原始符号和缩进，常见代码有语法高亮。点工作区名称旁的箭头，可开启「显示隐藏文件」。展开 `node_modules` 等大型目录时才加载其中的文件。
+
+[项目文件树与代码高亮](docs/text-files.png) · [纯文本编辑](docs/plain-text.png)
+
+单击 DOCX、XLSX、PPTX、OpenDocument、常见图片、ZIP 或 PDF 可在标签页里只读预览。Office 文档按窗口宽度重新排版，ZIP 显示文件清单。Windows 上可逐页查看 PDF。其他二进制文件显示文件信息，可直接打开所在文件夹。
+
+[Word 表格与公式](docs/word-preview.png) · [PDF 翻页](docs/pdf-preview.png) · [图片预览](docs/picture-preview.png)
+
+窗口最小可缩到 480 × 340。窄窗下侧栏浮在正文上方，点选文件或章节后自动收起，按 `Esc` 或点背景可返回原选区。标题栏收起查找和保存按钮后，仍可通过菜单或 `Ctrl+F`、`Ctrl+S` 操作。分栏按内容块双向同步滚动。阅读视图仅供浏览和查找，按 `Esc` 可回到这份文稿之前的编辑视图。
+
+[阅读视图](docs/reading.png)与写作视图使用相同的正文宽度。鼠标在页边留白处也能滚动。按 `F11` 进入[沉浸写作](docs/zen.png)后，将指针移到右上角可显示退出按钮，也可以按 `Esc` 或 `F11` 返回。
+
+![小窗口写作](docs/narrow.png)
+
+[最小窗口](docs/minimum.png) · [窄窗中同时查找和替换](docs/compact-replace.png)
+
+[窄窗口大纲](docs/overlay.png) · [选区工具栏](docs/selection.png) · [分栏对照](docs/split.png) · [深色模式](docs/dark.png) · [文件操作](docs/file-menu.png) · [更多操作](docs/menu.png) · [深色菜单](docs/menu-dark.png) · [正文排版](docs/typing.png) · [段落手柄](docs/grip.png)
+
+## 表格里的公式
+
+把行内公式写在一对 `$` 之间，例如 `$P\rightarrow F$` 和 `$F=A\dfrac{(1+i)^n-1}{i}$`。写作视图按内容分配列宽，分式会撑开行高。单击单元格即可编辑原始写法，按 `Esc` 取消。
+
+![表格里的箭头、指数与分式](docs/conversions.png)
+
+[百分号与中文混排](docs/rates.png) · [深色模式](docs/conversions-dark.png) · [窄窗口](docs/conversions-narrow.png)
+
+## 保存与关闭
+
+关闭有改动的文稿时，按 `Enter` 保存，按 `Esc` 回到编辑器。「不保存」在左侧，和保存按钮分开。一次关闭多篇时，只需在一张清单中勾选要保存的文稿。遇到磁盘冲突，可以直接另存一份。
+
+[保存确认](docs/save.png) · [批量保存](docs/save-multiple.png) · [深色确认框](docs/save-dark.png) · [重命名](docs/rename.png) · [移到回收站](docs/trash.png)
+
+## 常用操作
+
+| 目标 | 默认按键 |
+| --- | --- |
+| 写作、分栏、阅读 | `Ctrl+1`、`Ctrl+2`、`Ctrl+3` |
+| 切换源码、切换左侧栏 | `Ctrl+Shift+M`、`Ctrl+\` |
+| 文件和大纲 | `Ctrl+Shift+1`、`Ctrl+Shift+2` |
+| 按访问顺序后退或前进 | `Alt+←`、`Alt+→` |
+| 退出当前列表、代码块或表格 | `Ctrl+Enter` |
+| 文件夹、全文搜索、命令面板 | `Ctrl+Shift+O`、`Ctrl+Shift+F`、`Ctrl+Shift+P` |
+| 查找、替换 | `Ctrl+F`、`Ctrl+H` |
+| 粘贴纯文本 | `Ctrl+Shift+V` |
+| 查找下一处、上一处 | `F3`、`Shift+F3` |
+| 缩放正文、缩放界面 | `Ctrl+滚轮`、`Ctrl+Alt+滚轮` |
+| 段落聚焦、打字机、沉浸写作 | `F8`、`F9`、`F11` |
+| 写作助手、选区改写 | `Ctrl+J`、`Ctrl+Shift+K` |
+| 设置、快捷键速查与录制 | `Ctrl+,`、`Ctrl+/` |
+
+默认无需账号。文稿保留在本地，离线可编辑、排版、导出，也可以粘贴另一份改稿逐处比较。模型和图床需要自行配置，发送前可检查助手请求内容。
+
+[快速打开](docs/quick.png) · [插入内容块](docs/insert.png) · [选区改写](docs/inline-rewrite.png) · [外观设置](docs/themes.png) · [导出选项](docs/export.png)
+
+![逐处选择改稿](docs/review.png)
+
+## 从源码构建
+
+需要 CMake 3.21 或更高版本、C++20 编译器、Qt 6.5 或更高版本和 zlib。Qt 模块包括 Widgets、Svg、Qml、Network、Concurrent、PrintSupport、Xml、LinguistTools，运行测试另需 Test。可选安装 Python 3 以运行 DOCX 文件结构检查，仅使用标准库。实测环境为 Windows 11 x64、Qt 6.10.1、MinGW 13.1 和 Ninja。此 MinGW 套件已附带 zlib，使用独立安装时可指定 `ZLIB_ROOT`。
+
+在项目目录中使用 PowerShell，按本机 Qt 路径调整参数。
+
+```powershell
+.\scripts\build-windows.ps1 -QtDir D:\Qt\6.10.1\mingw_64 -Package
+.\scripts\smoke-windows.ps1
+```
+
+`-Package` 会先运行测试，再将当前版本写入 `dist\Inkk`，同时更新免安装包、`dist\Inkk-source.zip`、使用指南 PDF 和 `SHA256SUMS.txt`。更新前先保存文稿并退出这个目录中的 Inkk。每次发布沿用同一组路径，只替换上次发布的程序文件，保留自己添加的文稿。若已修改发行文件，脚本会保留原文件并提示处理。
+
+其他 MinGW 版本可另传 `-MinGWBin`。需要 WebP、TIFF 时，先在所用套件中安装 Qt Image Formats。对于上述特定版本，也可在构建前运行 `.\scripts\qt-formats.ps1`，它会校验并提取两个插件到 `build`。
+
+如需同时生成安装包，在构建命令中加上 `-Installer`。脚本会用 NSIS 3 制作安装包，在临时目录验证解包结果，逐个比对 SHA-256。只指定 `-Package` 时会移除上次发布的安装包，避免混用版本。
+
+```powershell
+.\scripts\build-windows.ps1 -QtDir D:\Qt\6.10.1\mingw_64 -Package -Installer -MakeNSIS 'D:\Tools\nsis-3.13\Bin\makensis.exe'
+```
+
+也可在已配置编译器和 Qt 路径的终端中直接用 CMake。
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --parallel 5
+ctest --test-dir build --output-on-failure
+```
+
+公式与图表的离线脚本随源码提供。常规构建无需 Node.js。更新排版依赖时，进入 `scripts/render` 运行 `npm ci` 和 `npm run build`，复查 `resources/typeset` 中的脚本与第三方声明。
+
+## 代码入口
+
+程序从 [src/main.cpp](src/main.cpp) 启动。各模块的源文件清单在 [src/CMakeLists.txt](src/CMakeLists.txt)。同一个目录里的头文件直接按文件名引用，跨目录时从 `src` 开始写路径，例如 `#include "render/pagemetrics.h"`。
+
+| 目录 | 职责 |
+| --- | --- |
+| [app](src/app) | 主窗口、命令、标签、侧栏、文件操作和视图切换 |
+| [ui](src/ui) | 主题、图标、菜单、对话框和查找栏 |
+| [editor](src/editor) | 文本编辑、输入法、纸面布局、表格和块操作 |
+| [markdown](src/markdown) | Markdown 解析、格式命令和表格数据操作 |
+| [render](src/render) | 共用版心和行距、文稿排版、语法高亮、公式与图表 |
+| [preview](src/preview) | 阅读视图、图片、Office、PDF 和压缩包预览 |
+| [documents](src/documents) | 文本编解码、换行、会话恢复、差异比较和归档读写 |
+| [workspace](src/workspace) | 工作区索引、文件检索和知识图谱 |
+| [export](src/export) | PDF、PNG、HTML、Word 和 Office 数学公式导出 |
+| [assistant](src/assistant) | 写作助手、模型通信、改稿审阅与撤销 |
+| [integrations](src/integrations) | 桌面与资源管理器集成、图床和系统凭据存储 |
+| [tests](tests) | 功能测试、界面样张和输入性能测量 |
+
+Windows 下可用 `ctest --test-dir build -R window_resize --output-on-failure` 单独检查窗口。测试在独立桌面上验证四边和四角的系统缩放、标题栏双击及滚动条交互。如果系统限制了创建桌面，测试改用不可见窗口，跳过需要显示窗口的用例。`inkk_gallery --windows` 可以生成最小窗口、窄窗查找与替换、侧栏和深色模式的样张。
+
+可选的 `inkk_gallery` 和 `inkk_bench` 目标用于生成原生窗口样张与复测长文输入。`inkk_gallery --reading` 可生成嵌套列表在写作、阅读、分栏、沉浸和窄窗口下的对照图及导出文件。加上 `--large` 可切换到 18 像素字号。`inkk_gallery --details` 可查看菜单、正文和手柄，`inkk_gallery --dialogs` 可查看各类确认框和表单。`--screen-menus` 和 `--screen-dialogs` 会短暂显示测试窗口，截取程序自身的菜单或对话框区域，检查浅色和深色窗口的四角。两个测试工具均不进入发行包。

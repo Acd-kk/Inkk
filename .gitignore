@@ -1,0 +1,11 @@
+/build*/
+/out/
+/dist/
+.cache/
+*.user
+*.user.*
+CMakeUserPresets.json
+.vs/
+.idea/
+node_modules/
+*.log

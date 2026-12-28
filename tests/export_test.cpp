@@ -1,0 +1,259 @@
+#include "export/export.h"
+#include "documents/package.h"
+#include "formula_tables.h"
+#include <QTextBlock>
+#include <QTextImageFormat>
+#include <QAbstractTextDocumentLayout>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QPainter>
+#include <QPicture>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextCursor>
+#include <QTextDocument>
+
+using namespace inkk;
+class ExportTest : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir temporary;
+    QDir dir;
+    WritingStyle style;
+    QString source;
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(temporary.isValid());
+        dir = QDir(temporary.path());
+        if (qEnvironmentVariableIsSet("INKK_EXPORT_SAMPLES")) {
+            dir = QDir("published");
+            QVERIFY(dir.mkpath("."));
+        }
+        style.colors = themeFor(false);
+        source = QStringLiteral(R"md(# 四月的笔记
+
+一段 **中文** 与 *English*，还有 ==重点== 和 [链接](https://example.org/doc?q=1&x=2)。
+
+> [!TIP]
+> 选中文字试试。行内公式 $x_i^2 + y^2$。
+
+## 准备工作
+
+- [x] 记下灵感
+- [ ] 写好初稿
+- [ ] 检查排版
+
+| 项目 | 数量 | 说明 |
+| :--- | ---: | :---: |
+| 咖啡 | 2 | 无糖 |
+| 花 | 3 | **玫瑰** |
+
+~~~cpp
+int total = 2 + 3;
+~~~
+
+## 数学公式与图表
+
+$$
+\int_0^1 \frac{x^2}{\sqrt{1+x}}\,dx
+$$
+
+~~~mermaid
+flowchart LR
+    A[灵感] --> B[写作] --> C[审阅]
+~~~
+
+### 新的一页
+
+)md");
+        source += QString("春日的风吹过窗前，带来花香。窗台上那盆薄荷长出了新芽。\n\n").repeated(23);
+        source += "## 结尾\n\n最后一段。[^1]\n\n[^1]: 这是一则脚注。";
+    }
+
+    void inlineText()
+    {
+        const auto book = compose("# A\n\n**加粗 *斜体* 结尾**，***一二***。",{},style);
+        QString plain;
+        for (const auto &r : book.sections[1].runs) plain+=r.text;
+        QCOMPARE(plain,"加粗 斜体 结尾，一二。");
+        const auto more = compose("[安全](https://example.org) [拒绝](javascript:bad) <script>alert(1)</script>",{},style);
+        const auto page = webPage(more);
+        QVERIFY(!page.contains("javascript:"));
+        QVERIFY(!page.contains("<script>"));
+        QVERIFY(page.contains("&lt;script&gt;"));
+        const auto doc=compose("# 章节\n\n## 示例\n\n</script><script>window.bad()</script>\n\n## 示例",{},style);
+        const auto html=webPage(doc);
+        QCOMPARE(html.count("<script>"),1);
+        QVERIFY(html.contains("#示例-"));
+        const auto js=html.section("<script>",1,1).section("</script>",0,0);
+        QVERIFY(!js.contains("window.bad"));
+        QVERIFY(js.contains("aria-current"));
+        const auto digest=QCryptographicHash::hash(js.toUtf8(),QCryptographicHash::Sha256).toBase64();
+        QVERIFY(html.contains("script-src 'sha256-"+QString::fromLatin1(digest)+"'"));
+        const auto withoutToc=webPage(doc,false);
+        QVERIFY(!withoutToc.contains("<nav>"));
+        QVERIFY(!withoutToc.contains("<script>"));
+    }
+
+    void formulasInTables()
+    {
+        const auto source=Manuscript::parse(samples::conversions);
+        const auto table=source.table(source.at(0));
+        QCOMPARE(table.rows.size(),7);
+        QCOMPARE(table.alignment.size(),3);
+        const auto book=composeTable(table,{},style,Resolve::Immediate);
+        QVERIFY(!book.pending);
+        QVERIFY2(book.warnings.isEmpty(),qPrintable(book.warnings.join('\n')));
+        QCOMPARE(book.assets.size(),12);
+        const auto &section=book.sections.first();
+        for (int row=1;row<=6;++row) {
+            for (int column=0;column<2;++column) {
+                const auto &runs=section.cells[row][column];
+                QCOMPARE(runs.size(),1);
+                QVERIFY(runs[0].figure>=0 && runs[0].has(Mark::Math));
+                const auto &asset=book.assets[runs[0].figure];
+                QVERIFY(asset.figure.valid());
+                const auto doc=layoutCell(book,runs,Qt::AlignLeft,false,220);
+                const auto fmt=doc->begin().begin().fragment().charFormat();
+                QVERIFY(fmt.isImageFormat());
+                const auto image=fmt.toImageFormat();
+                QVERIFY(image.width()>0 && image.width()<=220.01 && image.height()>0);
+                QVERIFY(doc->resource(QTextDocument::ImageResource,QUrl(image.name())).isValid());
+                QCOMPARE(doc->toPlainText(),QString(QChar::ObjectReplacementCharacter));
+                if (row>=3 && column==1)
+                    QVERIFY(officeMath(asset.figure.mathml,false).contains("<m:f>"));
+            }
+        }
+        for (const auto width : {300.,710.,1024.}) {
+            const auto widths=tableWidths(book,section,width);
+            QCOMPARE(widths.size(),3);
+            QVERIFY(qAbs(widths[0]+widths[1]+widths[2]-width)<.05);
+            QVERIFY(widths[0]>0 && widths[1]>0 && widths[2]>0);
+        }
+        const auto rates=compose(samples::rates,{},style);
+        QCOMPARE(rates.assets.size(),8);
+        const auto &mixed=rates.sections.first().cells[2][2];
+        QCOMPARE(mixed.size(),2);
+        QCOMPARE(mixed[0].text,QString("约 "));
+        QVERIFY(mixed[1].figure>=0);
+        const auto cell=layoutCell(rates,mixed,Qt::AlignLeft,false,175);
+        QCOMPARE(cell->toPlainText(),QString("约 ")+QChar::ObjectReplacementCharacter);
+        QTextDocument rendered;
+        typesetDocument(&rendered,rates,710,true);
+        QCOMPARE(rendered.toPlainText().count(QChar::ObjectReplacementCharacter),8);
+        QVERIFY(!rendered.toPlainText().contains("\\%"));
+        const auto html=webPage(rates);
+        QCOMPARE(html.count("class=\"inline\""),8);
+        QVERIFY(html.contains("约 <img"));
+    }
+
+    void literalExport()
+    {
+        const auto text=QStringLiteral("# Not a title\n| a | b |\n|---|---|\n| $x^2$ | **hello** |\n");
+        const auto book=composeText(text,"plaintext",style);
+        QVERIFY(book.assets.isEmpty());
+        QCOMPARE(book.sections.size(),1);
+        QTextDocument rendered;
+        typesetDocument(&rendered,book,400,true);
+        QCOMPARE(rendered.toPlainText(),text);
+        const auto html=webPage(book);
+        QVERIFY(!html.contains("<table>") && !html.contains("<h1"));
+        QVERIFY(html.contains("$x^2$") && html.contains("**hello**"));
+    }
+
+    void nativeMath()
+    {
+        const auto fig = renderFigure(FigureType::Math,R"(\frac{x^2}{\sqrt{1+y}})",{},style.colors);
+        QVERIFY2(fig.valid(),qPrintable(fig.error));
+        auto math = officeMath(fig.mathml,true);
+        QVERIFY2(math.contains("<m:f>") && math.contains("<m:rad>") && math.contains("<m:sSup>"),qPrintable(fig.mathml));
+        QVERIFY(officeMath("<math><unknown>1</unknown></math>",true).isEmpty());
+    }
+
+    void diagramIsPaintedOnlyOnItsPage()
+    {
+        const auto book=compose("~~~mermaid\nflowchart LR\nA[Start] --> B[Finish]\n~~~",{},style);
+        QCOMPARE(book.assets.size(),1);
+        QTextDocument doc;
+        typesetDocument(&doc,book,560);
+        QTextCursor cursor=doc.find(QString(QChar::ObjectReplacementCharacter));
+        QVERIFY(!cursor.isNull());
+        const auto fmt=cursor.charFormat();
+        auto *handler=doc.documentLayout()->handlerForObject(fmt.objectType());
+        QVERIFY(handler);
+        const auto size=handler->intrinsicSize(&doc,cursor.selectionStart(),fmt);
+        QVERIFY(size.width()>0 && size.height()>0);
+        const auto paint=[&](int y) {
+            QPicture picture;
+            QPainter painter(&picture);
+            painter.translate(66,66-800);
+            painter.setClipRect(QRectF(0,800,560,800));
+            if (y>=0)
+                handler->drawObject(&painter,QRectF(QPointF(0,y),size),&doc,cursor.selectionStart(),fmt);
+            painter.end();
+            return picture.size();
+        };
+        const auto empty=paint(-1);
+        QCOMPARE(paint(1600),empty);
+        QCOMPARE(paint(20),empty);
+        QVERIFY(paint(800)>empty);
+    }
+
+    void generate_data()
+    {
+        QTest::addColumn<QString>("extension");
+        for (const auto *type : {"html","docx","pdf","png"}) QTest::newRow(type)<<QString(type);
+    }
+
+    void generate()
+    {
+        QFETCH(QString,extension);
+        const auto path = dir.filePath("article."+extension);
+        auto result = exportFile(path,source,dir.absolutePath(),style,{true,980,1});
+        QVERIFY2(result.ok(),qPrintable(result.error));
+        QVERIFY2(result.warnings.isEmpty(),qPrintable(result.warnings.join("\n")));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const auto data = f.readAll();
+        QVERIFY(data.size()>1200);
+        if (extension=="pdf") {
+            QVERIFY(data.startsWith("%PDF-"));
+            QVERIFY(data.contains("/Outlines"));
+            QVERIFY(data.contains("/UseOutlines"));
+            QVERIFY(data.contains("/Title <FEFF"));
+            // This fixture has equations and a diagram but no raster photos.
+            QVERIFY(!data.contains("/Subtype /Image"));
+        } else if (extension=="docx") {
+            QVERIFY(data.startsWith("PK"));
+            QVERIFY(data.contains("word/document.xml"));
+            QVERIFY(data.contains("word/media/image"));
+            // ZIP catalog entries are plain text. The OOXML payload is DEFLATE
+            // compressed and its relationships are checked by check_docx.py.
+            QVERIFY(data.contains(".svg") && data.contains(".png"));
+        } else if (extension=="html") {
+            QVERIFY(data.contains("<nav>"));
+            QVERIFY(data.contains("data:image/svg+xml;base64,"));
+            QVERIFY(!data.contains("src=\"http"));
+            QVERIFY(!data.contains("%11"));
+        } else {
+            const auto im = QImage::fromData(data);
+            QCOMPARE(im.width(),980);
+            QVERIFY(im.height()>1500);
+        }
+    }
+
+    void noClobber()
+    {
+        QFile file(dir.filePath("unchanged.xyz"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("keep");
+        file.close();
+        QVERIFY(!exportFile(file.fileName(),"text",{},style).ok());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(),"keep");
+    }
+};
+QTEST_MAIN(ExportTest)
+#include "export_test.moc"

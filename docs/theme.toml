@@ -1,0 +1,15 @@
+# Inkk · 青瓷
+# 在“设置 → 外观 → 自定义主题”中选择这份文件。
+# 省略的颜色取自当前内置主题，修改后重新打开设置并确定。
+
+[light]
+paper = "#fbfdfc"
+sidebar = "#edf5f2"
+ink = "#203731"
+accent = "#136857"
+
+[dark]
+paper = "#172622"
+sidebar = "#101d1a"
+ink = "#d5ebe3"
+accent = "#80dbbe"
