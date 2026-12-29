@@ -1,6 +1,7 @@
 #include "export.h"
 
 #include <QDomDocument>
+#include <QRegularExpression>
 #include <QSet>
 
 namespace inkk {
@@ -58,7 +59,8 @@ struct MathWriter {
         }
         if (name == "mfenced") return delimiter(el.attribute("open","("),el.attribute("close",")"),group);
         if (name == "mfrac") {
-            const auto type = el.attribute("linethickness").startsWith('0') ? "noBar" : "bar";
+            static const QRegularExpression zero(R"(^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-zA-Z]+|%)?$)");
+            const auto type=zero.match(el.attribute("linethickness").trimmed()).hasMatch() ? "noBar" : "bar";
             return tag("f",tag("fPr",value("type",type))+arg("num",0)+arg("den",1));
         }
         if (name == "msqrt") return tag("rad",tag("radPr",value("degHide","1"))+"<m:deg/>"+tag("e",group));

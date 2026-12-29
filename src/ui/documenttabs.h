@@ -32,6 +32,9 @@ private:
     int first = 0;
     int capacity = 1;
     int remainder = 0;
+    int previousUnit = 0;
+    bool horizontal = false;
+    QPoint dragOrigin;
     QElapsedTimer dragStep;
     QString visibleDocument;
 };

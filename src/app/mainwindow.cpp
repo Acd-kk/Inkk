@@ -2,6 +2,7 @@
 #include "ui/documenttabs.h"
 #include "ui/appearance.h"
 #include "documents/guides.h"
+#include "documents/textmetrics.h"
 #include "integrations/desktop.h"
 #include "editor/markdowneditor.h"
 #include "preview/markdownpreview.h"
@@ -303,18 +304,34 @@ void MainWindow::updateTitle()
 void MainWindow::updateCursor()
 {
     if (!active) return;
-    const auto c = editor->textCursor();
-    int count=c.selectionEnd()-c.selectionStart();
-    if (count && count<200000) {
-        for (const auto ch : c.selectedText())
-            if (ch.isLowSurrogate()) --count;
+    updatePosition(width()-(sidebar->isHidden() || overlay ? 0 : sidebar->width()));
+    trackHeading(view==Preview ? preview->cursorForPosition({1,18}).position() : editor->textCursor().position());
+}
+
+void MainWindow::updatePosition(int space)
+{
+    const auto c=editor->textCursor();
+    const bool visible=active && !status->isHidden() && space>=550 &&
+        (view==Source || view==Split || (view==Edit && c.hasSelection()));
+    posLabel->setVisible(visible);
+    if (!visible) return;
+    // Selection and position signals often arrive together. Avoid copying a
+    // large selection twice, or doing so again on every layout pass.
+    if (positionDocument==c.document() && positionRevision==c.document()->revision() &&
+        positionStart==c.selectionStart() && positionEnd==c.selectionEnd()) return;
+    positionDocument=c.document();
+    positionRevision=c.document()->revision();
+    positionStart=c.selectionStart();
+    positionEnd=c.selectionEnd();
+    if (c.hasSelection()) {
+        posLabel->setText(tr("选中 %1 字符").arg(characterCount(c.selectedText())));
+        posLabel->setToolTip(tr("文稿统计"));
+    } else {
+        const auto block=c.block().text();
+        const int col=characterCount(QStringView(block).left(c.positionInBlock()))+1;
+        posLabel->setText(tr("行 %1，列 %2").arg(c.blockNumber()+1).arg(col));
+        posLabel->setToolTip(tr("跳转到行和列"));
     }
-    posLabel->setText(c.hasSelection() ? tr("选中 %1 字符").arg(count)
-        : tr("行 %1，列 %2").arg(c.blockNumber()+1).arg(c.positionInBlock()+1));
-    const int space=width()-(sidebar->isHidden() || overlay ? 0 : sidebar->width());
-    posLabel->setVisible(space>=550 && (view==Source || view==Split || (view==Edit && c.hasSelection())));
-    const int position = view == Preview ? preview->cursorForPosition({1,18}).position() : c.position();
-    trackHeading(position);
 }
 
 void MainWindow::trackHeading(int position)
@@ -330,29 +347,24 @@ void MainWindow::refreshDocument()
 {
     refreshTimer.stop();
     if (!active) return;
-    const auto source = editor->source();
-    qsizetype characters = 0;
-    int words = 0;
-    bool word = false;
-    for (const auto c : source) {
-        if (!c.isSpace() && !c.isLowSurrogate()) ++characters;
-        const auto script = c.script();
-        const bool east = script == QChar::Script_Han || script == QChar::Script_Hiragana
-            || script == QChar::Script_Katakana || script == QChar::Script_Hangul;
-        if (east || (!word && c.isLetterOrNumber())) ++words;
-        word = !east && c.isLetterOrNumber();
-    }
+    const bool reading=view==Split || view==Preview;
+    QString source;
+    statsLabel->setEnabled(!active->previewOnly);
     if (active->previewOnly) {
         const auto suffix=QFileInfo(active->path).suffix();
         const auto type=suffix.size()<=10 && !suffix.isEmpty() ? suffix.toUpper()+"    " : QString();
         statsLabel->setText(type+QLocale().formattedDataSize(active->fileBytes,1,QLocale::DataSizeTraditionalFormat));
         statsLabel->setToolTip(active->path);
     } else {
-        statsLabel->setText(tr("%1 字符").arg(characters));
+        // Statistics understand Qt paragraph separators. Only the renderer
+        // needs a second pass converting them to Markdown line endings.
+        source=reading ? editor->source() : editor->document()->toRawText();
+        const auto metrics=measureText(source);
+        statsLabel->setText(tr("%1 字符").arg(metrics.nonSpace));
         statsLabel->setToolTip(tr("约 %1 字词 · 阅读约 %2 分钟 · %3 行")
-            .arg(words).arg(qMax(1,(words+299)/300)).arg(editor->document()->blockCount()));
+            .arg(metrics.words).arg(metrics.readingMinutes()).arg(metrics.lines));
     }
-    if (view == Split || view == Preview) {
+    if (reading) {
         QScopedValueRollback guard(scrolling,true);
         if (active->previewOnly)
             preview->displayFile(active->path,style,active->filePage,active->previewScroll,
@@ -517,8 +529,10 @@ void MainWindow::switchView(View next)
     if (!loading) updateTitle();
     // A previously hidden splitter child can still have a zero-width viewport
     // here. Resolve its size before measuring a page or restoring its position.
+    deck->layout()->activate();
     pages->refresh();
     if (view!=Preview || loading) configureEditor();
+    if (loading && !active->doc->isLayoutEnabled()) active->doc->setLayoutEnabled(true);
     refreshDocument();
     focusWriting();
     if (!loading) {
@@ -735,7 +749,7 @@ void MainWindow::fitLayout()
     statsLabel->setVisible(!active || !active->previewOnly || space >= 620);
     const bool sourceInfo = view==Source || view==Split;
     encodingLabel->setVisible(space >= 790 && sourceInfo);
-    posLabel->setVisible(space >= 550 && (sourceInfo || (view==Edit && editor->textCursor().hasSelection())));
+    updatePosition(space);
     fitSectionButton();
     fitFileAction();
 }
@@ -746,7 +760,9 @@ void MainWindow::findText(bool replace)
     if (floatingDrawer) showDrawer(nullptr);
     if (expandedGraph) expandGraph();
     if (floating) focusWriting();
-    search->open(replace && view!=Preview,view==Preview || (view==Split && preview->hasFocus() && !replace) ? preview : nullptr);
+    const bool read=view==Preview || (view==Split && !replace &&
+        (preview->hasFocus() || (search->searchesPreview() && search->isAncestorOf(QApplication::focusWidget()))));
+    search->open(replace && !read,read ? preview : nullptr);
     updateBubble();
 }
 } // namespace inkk

@@ -1,5 +1,6 @@
 #include "workspacetree.h"
 #include "appearance.h"
+#include "workspace/workspaceindex.h"
 
 #include <QHoverEvent>
 #include <QMouseEvent>
@@ -30,15 +31,43 @@ bool WorkspaceTree::deferRefresh()
 {
     // Resetting the model between press and release loses Qt's pressed index.
     // Coalesce any number of watcher notifications until the gesture finishes.
-    refreshPending=folderPressed;
+    refreshPending=rowPressed;
     return refreshPending;
+}
+
+std::optional<WorkspaceTree::FileChanges> WorkspaceTree::updateListing(const Library &library)
+{
+    const bool rebuild=folders!=library.folders || deferred!=library.deferredFolders || itemColors!=colors;
+    const auto previous=std::exchange(files,library.paths);
+    folders=library.folders;
+    deferred=library.deferredFolders;
+    itemColors=colors;
+    if (rebuild) return {};
+    FileChanges delta;
+    if (files==previous) return delta;
+    // Small file edits should not tear down unrelated folders. For bulk
+    // imports or a change in the order of surviving rows, rebuild once.
+    constexpr int limit=64;
+    if (qAbs(files.size()-previous.size())>limit) return {};
+    delta.removed=QSet<QString>(previous.cbegin(),previous.cend());
+    for (qsizetype i=0;i<files.size();++i)
+        if (!delta.removed.remove(files.at(i))) delta.added.append(i);
+    if (delta.removed.size()+delta.added.size()>limit) return {};
+    qsizetype row=0,next=0;
+    for (const auto &path:previous) {
+        if (delta.removed.contains(path)) continue;
+        while (next<delta.added.size() && delta.added.at(next)==row) { ++next; ++row; }
+        if (row>=files.size() || files.at(row++)!=path) return {};
+    }
+    return delta;
 }
 
 void WorkspaceTree::mouseDoubleClickEvent(QMouseEvent *event)
 {
     // Qt sends a double-click event instead of the second press. Reuse
     // the normal press/release path so the arrow and label each toggle once.
-    if (event->button()==Qt::LeftButton && folderPressed)
+    if (event->button()==Qt::LeftButton && rowPressed &&
+        model()->hasChildren(indexAt(event->position().toPoint())))
         QTreeWidget::mousePressEvent(event);
     else
         QTreeWidget::mouseDoubleClickEvent(event);
@@ -49,13 +78,13 @@ bool WorkspaceTree::viewportEvent(QEvent *event)
     const auto type=event->type();
     if (type==QEvent::MouseButtonPress || type==QEvent::MouseButtonDblClick) {
         const auto *mouse=static_cast<QMouseEvent *>(event);
-        if (mouse->button()==Qt::LeftButton) {
+        if (mouse->button()==Qt::LeftButton || mouse->button()==Qt::RightButton) {
             const auto index=indexAt(mouse->position().toPoint());
-            folderPressed=index.isValid() && model()->hasChildren(index);
+            rowPressed=index.isValid();
         }
-    } else if ((type==QEvent::MouseButtonRelease && static_cast<QMouseEvent *>(event)->button()==Qt::LeftButton)
+    } else if ((type==QEvent::MouseButtonRelease && !static_cast<QMouseEvent *>(event)->buttons())
                || type==QEvent::UngrabMouse || type==QEvent::Hide || type==QEvent::WindowDeactivate) {
-        folderPressed=false;
+        rowPressed=false;
         if (std::exchange(refreshPending,false)) emit refreshRequested();
     } else if (type==QEvent::HoverMove || type==QEvent::HoverEnter)
         hoverY=static_cast<QHoverEvent *>(event)->position().toPoint().y();

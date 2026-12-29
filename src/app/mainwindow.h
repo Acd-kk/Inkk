@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include "workspace/workspacewatcher.h"
 #include <QMainWindow>
+#include <QPointer>
 #include <QSettings>
 #include <QTimer>
 
@@ -119,7 +120,8 @@ private:
     void updateFileControls();
     void fitFileAction();
     void findText(bool replace = false);
-    void paletteDialog(bool commands, bool fullText = false);
+    void paletteDialog(bool commands, bool fullText = false, int line = 0);
+    void showStatistics();
     void notify(const QString &text);
 
     bool pristineLanding() const;
@@ -174,6 +176,7 @@ private:
     void remapPaths(const QString &from,const QString &to);
     void updateTitle();
     void updateCursor();
+    void updatePosition(int space);
     void trackHeading(int position);
     void refreshDocument();
     void refreshOutline();
@@ -268,8 +271,10 @@ private:
     QProgressBar *progress = nullptr;
     QLabel *noticeLabel = nullptr;
     QLabel *stateLabel = nullptr;
-    QLabel *statsLabel = nullptr;
-    QLabel *posLabel = nullptr;
+    QToolButton *statsLabel = nullptr;
+    QToolButton *posLabel = nullptr;
+    QPointer<QTextDocument> positionDocument;
+    int positionRevision = -1, positionStart = -1, positionEnd = -1;
     QLabel *encodingLabel = nullptr;
     WorkspaceTree *documents = nullptr;
     QHash<QString,QTreeWidgetItem *> treePaths;

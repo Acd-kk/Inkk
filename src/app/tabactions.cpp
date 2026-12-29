@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "editor/markdowneditor.h"
 #include "preview/markdownpreview.h"
+#include "ui/dialog.h"
 #include "ui/documenttabs.h"
 
 #include <QAction>
@@ -8,12 +9,16 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEventLoop>
+#include <QFutureWatcher>
 #include <QMenu>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QTabBar>
 #include <QUrl>
+#include <QtConcurrentRun>
 #include <algorithm>
+#include <utility>
 
 namespace inkk {
 
@@ -21,26 +26,44 @@ QHash<QString,QString> MainWindow::tabFolders() const
 {
     // Only duplicate names need labels. Include as few parent directories
     // as possible to distinguish e.g. app/src/index.ts and web/src/index.ts.
-    QHash<QString,QStringList> groups;
+    const auto key=[](const QString &text) {
+        return pathCase==Qt::CaseInsensitive ? text.toCaseFolded() : text;
+    };
+    QHash<QString,QList<const Note *>> groups;
     for (const auto &note:notes)
-        if (!note->path.isEmpty()) groups[note->title()].append(note->directory());
+        if (!note->path.isEmpty()) groups[key(note->title())].append(note.get());
     QHash<QString,QString> labels;
-    for (const auto &note:notes) {
-        if (note->path.isEmpty()) continue;
-        const auto &dirs=groups.constFind(note->title()).value();
-        if (dirs.size()<2) continue;
-        const auto dir=note->directory();
-        int from=dir.lastIndexOf('/');
-        while (from>=0) {
-            const auto suffix=dir.mid(from);
-            if (std::none_of(dirs.cbegin(),dirs.cend(),[&](const QString &other){
-                return dir!=other && other.endsWith(suffix,pathCase);
-            })) break;
-            from=from ? dir.lastIndexOf('/',from-1) : -1;
+    for (const auto &duplicates:std::as_const(groups)) {
+        if (duplicates.size()<2) continue;
+        // Count equal suffixes once per level instead of comparing every
+        // pair of README files on every title update and search keystroke.
+        struct Folder {
+            QString id, dir, suffix;
+            qsizetype from;
+        };
+        QList<Folder> pending;
+        for (const auto &note:duplicates) {
+            const auto dir=note->directory();
+            pending.append({note->draftId,dir,{},dir.lastIndexOf('/')});
         }
-        auto shortName=dir.mid(from+1);
-        if (shortName.isEmpty()) shortName=dir;
-        labels.insert(note->draftId,QDir::toNativeSeparators(shortName));
+        while (!pending.isEmpty()) {
+            QHash<QString,int> counts;
+            for (auto &folder:pending) {
+                folder.suffix=key(folder.dir.mid(folder.from+1));
+                ++counts[folder.suffix];
+            }
+            QList<Folder> remaining;
+            for (auto &folder:pending) {
+                if (folder.from>=0 && counts.value(folder.suffix)>1) {
+                    folder.from=folder.from ? folder.dir.lastIndexOf('/',folder.from-1) : -1;
+                    remaining.append(std::move(folder));
+                    continue;
+                }
+                const auto name=folder.suffix.isEmpty() ? folder.dir : folder.dir.mid(folder.from+1);
+                labels.insert(folder.id,QDir::toNativeSeparators(name));
+            }
+            pending.swap(remaining);
+        }
     }
     return labels;
 }
@@ -61,10 +84,56 @@ void MainWindow::closeSaved()
 {
     // A pending table cell can turn a clean document into a modified one.
     editor->finishCell();
-    QList<NotePtr> saved;
+    struct Candidate {
+        QString path;
+        QByteArray digest;
+        bool previewOnly;
+    };
+    QHash<QString,Candidate> candidates;
     for (const auto &note:std::as_const(notes))
-        if (!note->path.isEmpty() && !note->dirty() && !note->conflict) saved.append(note);
-    closeNotes(saved);
+        if (!note->path.isEmpty() && !note->dirty() && !note->conflict)
+            candidates.insert(note->draftId,{note->path,note->file.digest,note->previewOnly});
+    if (candidates.isEmpty()) return;
+
+    // The watcher checks only the active tab. Verify background copies too,
+    // without hashing large documents on the GUI thread or reading binaries.
+    QFutureWatcher<QSet<QString>> task;
+    QEventLoop delay;
+    connect(&task,&QFutureWatcher<QSet<QString>>::finished,&delay,&QEventLoop::quit);
+    task.setFuture(QtConcurrent::run([candidates] {
+        QSet<QString> changed;
+        for (auto it=candidates.cbegin();it!=candidates.cend();++it)
+            if (it->previewOnly ? !QFileInfo(it->path).isFile() : changedOnDisk(it->path,it->digest))
+                changed.insert(it.key());
+        return changed;
+    }));
+    QTimer::singleShot(220,&delay,&QEventLoop::quit);
+    if (!task.isFinished()) delay.exec(QEventLoop::ExcludeUserInputEvents);
+    if (!task.isFinished()) {
+        Dialog busy(this,action["closeSaved"]->text(),Dialog::Busy);
+        busy.addProgress();
+        busy.adjustToContent();
+        connect(&task,&QFutureWatcher<QSet<QString>>::finished,&busy,&QDialog::accept);
+        if (!task.isFinished()) busy.exec();
+    }
+
+    const auto changed=task.result();
+    QList<NotePtr> saved;
+    for (const auto &note:std::as_const(notes)) {
+        const auto it=candidates.constFind(note->draftId);
+        if (it==candidates.cend() || note->path!=it->path || note->file.digest!=it->digest ||
+            note->dirty() || note->conflict) continue;
+        if (!changed.contains(note->draftId)) saved.append(note);
+        else if (!note->previewOnly) {
+            note->conflict=true;
+            if (active==note) {
+                noticeHidden=false;
+                updateNotice();
+            }
+        }
+    }
+    if (saved.isEmpty()) updateTitle();
+    else closeNotes(saved);
 }
 
 bool MainWindow::closeNotes(QList<NotePtr> targets)

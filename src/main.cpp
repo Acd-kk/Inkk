@@ -11,6 +11,7 @@
 
 #include <QApplication>
 #include <QAction>
+#include <algorithm>
 
 int main(int argc, char *argv[])
 {
@@ -23,6 +24,13 @@ int main(int argc, char *argv[])
     app.setDesktopFileName("org.inkk.Inkk");
 #endif
     auto args=app.arguments().mid(1);
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    // A plain shell open reuses an existing window. Explicit commands,
+    // language overrides and temporary sessions always remain independent.
+    const bool desktopOpen=std::none_of(args.cbegin(),args.cend(),[](const QString &arg){
+        return arg.startsWith("--");
+    });
+#endif
     QString language;
     if (args.size()>=2 && args.first()=="--lang") {
         language=args[1];
@@ -42,6 +50,9 @@ int main(int argc, char *argv[])
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,profile);
         QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,profile);
     }
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    if (desktopOpen && !fileOpens.listenForDocuments() && fileOpens.forwardDocuments(args)) return 0;
+#endif
 #ifndef Q_OS_MACOS
     app.setWindowIcon(inkk::icon(inkk::Glyph::Logo, Qt::white, 64));
 #endif
@@ -78,14 +89,16 @@ int main(int argc, char *argv[])
     const bool preview = args.removeAll("--preview")>0;
     if (preview) reading=true;
     bool restoreIfEmpty=false;
-    if (args.removeAll("--new")) {
+    const bool newWindow=args.removeAll("--new")>0;
+    if (!args.isEmpty()) {
+        for (const auto &path : args) window.openPath(path, reading);
+    } else if (newWindow) {
         if (app.property("inkkDemo").toBool() || !settings.value("emptyStart",true).toBool())
             window.findChild<QAction *>("action.new")->trigger();
-    } else if (args.isEmpty()) {
+    } else {
         restoreIfEmpty=!preview;
         if (preview) window.findChild<QAction *>("action.preview")->trigger();
     }
-    else for (const auto &path : args) window.openPath(path, reading);
     fileOpens.attach(window,restoreIfEmpty);
     window.show();
     return app.exec();

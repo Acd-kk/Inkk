@@ -590,5 +590,6 @@ void MainWindow::preferences(int page)
 #endif
     updateBubble();
     if (settings.value("autosave").toBool()) saveTimer.start();
+    else saveTimer.stop();
 }
 } // namespace inkk

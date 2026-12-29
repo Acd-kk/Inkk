@@ -23,6 +23,7 @@
 #include <QSplitter>
 #include <QTabBar>
 #include <QTemporaryDir>
+#include <QSignalSpy>
 #include <QTest>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -58,6 +59,28 @@ class InteractionTest final : public QObject
             if (choice) choice->click();
             else if (auto *dialog=QApplication::activeModalWidget()) dialog->close();
         });
+    }
+
+    template<typename Fill>
+    void editLink(Fill fill)
+    {
+        bool accepted=false;
+        QObject context;
+        QTimer::singleShot(0,&context,[&] {
+            auto *box=w->findChild<Dialog *>("linkPopup");
+            if (!box) {
+                if (auto *other=QApplication::activePopupWidget()) other->close();
+                return;
+            }
+            auto *text=box->findChild<QLineEdit *>("linkLabel");
+            auto *address=box->findChild<QLineEdit *>("linkUrl");
+            if (!text || !address) { box->reject(); return; }
+            fill(text,address);
+            accepted=true;
+            box->accept();
+        });
+        run("link");
+        QVERIFY(accepted);
     }
 
     QString chapters(int count=22) const
@@ -105,6 +128,141 @@ private slots:
     }
 
     void cleanup() {w.reset();}
+
+    void firstLayoutAcrossFileTypes()
+    {
+        const auto source=chapters(50)+"> 最后一个引用\n\n"+
+            QString("沿河散步，walk back home。").repeated(60)+"\n\n## 到家 🌙";
+        const auto bytes=source.toUtf8();
+        QList<QTextDocument *> opened;
+        auto verify=[&](bool markdown) {
+            auto *doc=editor->document();
+            QVERIFY(doc->isLayoutEnabled());
+            QCOMPARE(editor->source(),source);
+            QCOMPARE(editor->isVisual(),markdown);
+            QVERIFY(!doc->isModified() && !doc->isUndoAvailable() && !doc->isRedoAvailable());
+            auto *layout=qobject_cast<PaperLayout *>(doc->documentLayout());
+            QVERIFY(layout);
+            const auto &book=layout->model();
+            QCOMPARE(book.lines.size(),doc->blockCount());
+            QCOMPARE(book.lines.join('\n'),source);
+            const int last=doc->blockCount()-1;
+            for (int row : {0,last-2,last}) {
+                const auto block=doc->findBlockByNumber(row);
+                QCOMPARE(book.offsets.at(row),block.position());
+                QVERIFY(block.layout()->lineCount()>0);
+                QVERIFY(layout->rectFor(row).height()>0);
+            }
+            if (markdown) {
+                QVERIFY(doc->findBlockByNumber(last-2).layout()->lineCount()>1);
+                QCOMPARE(book.at(last).kind,Kind::Heading);
+            }
+            QVERIFY(layout->rectFor(last).top()>=layout->rectFor(last-2).bottom());
+        };
+        QVERIFY(QDir(sandbox.path()).mkpath("异地"));
+        for (const auto *name : {"一.md","二.txt","异地/一.md"}) {
+            QFile file(sandbox.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes),bytes.size());
+            file.close();
+            QVERIFY(w->openPath(file.fileName()));
+            opened.append(editor->document());
+            verify(file.fileName().endsWith(".md"));
+        }
+        QCOMPARE(tabs->count(),3);
+        auto *first=opened.first();
+        const auto wide=first->documentLayout()->documentSize();
+        const int longLine=first->blockCount()-3;
+        const int wideLines=first->findBlockByNumber(longLine).layout()->lineCount();
+        const auto originalSize=editor->writingStyle().size;
+        for (int index : {1,0,2}) {
+            tabs->setCurrentIndex(index);
+            QCOMPARE(editor->document(),opened.at(index));
+            verify(index!=1);
+            if (index!=1) QCOMPARE(editor->document()->documentLayout()->documentSize(),wide);
+        }
+        auto *paper=static_cast<PaperLayout *>(editor->document()->documentLayout());
+        const int table=paper->model().lines.indexOf("| 地点 | 时间 |");
+        QVERIFY(table>0);
+        editor->revealSource(table);
+        const int inTable=editor->textCursor().position();
+        QCOMPARE(paper->rawBlock(),table);
+        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(2);
+        QCOMPARE(editor->textCursor().position(),inTable);
+        QCOMPARE(paper->rawBlock(),table);
+        QTest::keyClick(editor,Qt::Key_Escape);
+        QCOMPARE(paper->rawBlock(),-1);
+        // The cached first tab must still catch up with changes made while
+        // another document was visible.
+        w->resize(640,540);
+        run("larger");
+        tabs->setCurrentIndex(0);
+        verify(true);
+        QCOMPARE(editor->writingStyle().size,originalSize+1);
+        QTRY_VERIFY(first->findBlockByNumber(longLine).layout()->lineCount()>wideLines);
+        QVERIFY(first->documentLayout()->documentSize().height()>wide.height());
+        QCoreApplication::processEvents();
+        editor->moveCursor(QTextCursor::End);
+        editor->ensureCursorVisible();
+        QTRY_VERIFY(editor->verticalScrollBar()->value()>0);
+        const int previousY=editor->verticalScrollBar()->value();
+        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(0);
+        QCOMPARE(editor->verticalScrollBar()->value(),previousY);
+        QVERIFY(editor->textCursor().atEnd());
+        const auto *firstPaper=static_cast<PaperLayout *>(first->documentLayout());
+        auto *bar=editor->verticalScrollBar();
+        bar->setValue(qRound(firstPaper->rectFor(120).top())+3);
+        const auto row=firstPaper->lineAt(bar->value());
+        tabs->setCurrentIndex(1);
+        w->resize(1220,790);
+        run("smaller");
+        QCoreApplication::processEvents();
+        tabs->setCurrentIndex(0);
+        QCOMPARE(firstPaper->lineAt(bar->value()),row);
+        bar->setValue(bar->maximum());
+        tabs->setCurrentIndex(1);
+        run("larger");
+        tabs->setCurrentIndex(0);
+        QCOMPARE(bar->value(),bar->maximum());
+        tabs->setCurrentIndex(2);
+        editor->moveCursor(QTextCursor::End);
+        editor->insertPlainText("。");
+        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(2);
+        QCOMPARE(editor->source(),source+"。");
+        editor->undo();
+        QCOMPARE(editor->source(),source);
+        QVERIFY(!editor->document()->isModified());
+        QVERIFY(!editor->document()->isUndoAvailable());
+    }
+
+    void tableSizeSurvivesGeometryChanges()
+    {
+        editor->load("# 检查\n\n| 甲 | 乙 |\n| ---- | ---- |\n| A | B |\n\n正文");
+        auto *layout=static_cast<PaperLayout *>(editor->document()->documentLayout());
+        const auto block=layout->model().at(2);
+        QCOMPARE(block.kind,Kind::Table);
+        auto left=[&]{ return layout->cellRect(block,0,0); };
+        auto portion=[&]{ return left().width()/layout->cardRect(block).width(); };
+        const auto initial=left();
+        layout->resizeColumn(block,0,65);
+        layout->resizeRow(block,0,41);
+        const auto fraction=portion();
+        const auto height=left().height();
+        QVERIFY(left().width()>initial.width()+50);
+        QVERIFY(height>initial.height()+35);
+        run("larger");
+        w->resize(650,550);
+        QCoreApplication::processEvents();
+        QVERIFY(qAbs(portion()-fraction)<0.01);
+        QCOMPARE(left().height(),height);
+        QVERIFY(!editor->document()->isModified());
+        // A different document body must not inherit the old table settings.
+        editor->load("# 第二篇\n\n| 丙 | 丁 |\n| ---- | ---- |\n| C | D |\n\n正文");
+        QVERIFY(left().height()<height);
+    }
 
     void compactMenuNavigation()
     {
@@ -326,6 +484,42 @@ private slots:
         QCOMPARE(editor->writingStyle().size,WritingStyle::DefaultSize);
     }
 
+    void inputMethodPunctuation()
+    {
+        auto commit=[this](const QString &text) {
+            QInputMethodEvent input;
+            input.setCommitString(text);
+            QApplication::sendEvent(editor,&input);
+        };
+        editor->load("- [ ] ");
+        commit("（");
+        QCOMPARE(editor->source(),"- [ ] （）");
+        QCOMPARE(editor->textCursor().positionInBlock(),7);
+        QInputMethodEvent compose("pin",{});
+        QApplication::sendEvent(editor,&compose);
+        QCOMPARE(editor->source(),"- [ ] （）");
+        commit("拼");
+        commit("）");
+        QCOMPARE(editor->source(),"- [ ] （拼）");
+        QVERIFY(editor->textCursor().atEnd());
+
+        editor->load("书名");
+        editor->selectAll();
+        commit("《");
+        QCOMPARE(editor->source(),"《书名》");
+        QCOMPARE(editor->textCursor().selectedText(),"书名");
+        editor->undo();
+        QCOMPARE(editor->source(),"书名");
+        QVERIFY(!editor->document()->isModified());
+
+        editor->load("");
+        commit("【完整】");
+        QCOMPARE(editor->source(),"【完整】");
+        editor->configure(editor->writingStyle(),{},true,false,false,false);
+        commit("（");
+        QCOMPARE(editor->source(),"【完整】（");
+    }
+
     void gutterIsContextualAndMovementsPreserveBreaks()
     {
         const QString original="intro\n\n# A\n\nB\n\n\nC";
@@ -527,6 +721,26 @@ private slots:
         w->resize(1220,340);
         QCOMPARE(section->toolButtonStyle(),Qt::ToolButtonTextBesideIcon);
         QVERIFY(separated());
+    }
+
+    void keepSearchWhenWindowHides()
+    {
+        editor->insertPlainText("one two three");
+        editor->jumpTo(0);
+        run("find");
+        auto *query=w->findChild<QLineEdit *>("query");
+        QVERIFY(query);
+        query->setText("two");
+        QTRY_COMPARE(editor->textCursor().selectedText(),"two");
+        w->hide();
+        QCOMPARE(editor->textCursor().selectedText(),"two");
+        w->show();
+        QTRY_VERIFY(query->isVisible());
+        QCOMPARE(editor->textCursor().selectedText(),"two");
+        // Destruction with a match must not send cursor signals to the window.
+        QSignalSpy moved(editor,&QTextEdit::cursorPositionChanged);
+        w.reset();
+        QCOMPARE(moved.count(),0);
     }
 
     void narrowWindowControls()
@@ -1053,6 +1267,72 @@ private slots:
         QCOMPARE(editor->textCursor().selectedText(),"keep this passage");
     }
 
+    void linkEditsPreserveMarkup_data()
+    {
+        QTest::addColumn<QString>("original");
+        QTest::addColumn<QString>("label");
+        QTest::addColumn<QString>("url");
+        QTest::addColumn<QString>("expected");
+        const auto unchanged=[](const char *name,const QString &source) {
+            QTest::newRow(name)<<source<<QString{}<<QString{}<<source;
+        };
+        unchanged("title","[例](doc.md \"说明\")");
+        unchanged("autolink","<https://example.org/a>");
+        unchanged("wiki","[[笔记|笔记]]");
+        QTest::newRow("autolink-label")<<QString("<https://example.org/a(b)>")
+            <<QString("示例")<<QString{}<<QString("[示例](<https://example.org/a(b)>)");
+        QTest::newRow("label")<<QString("[例](guide\\(1\\).md  \"标题\")")
+            <<QString("新[例]")<<QString{}<<QString("[新\\[例\\]](guide\\(1\\).md  \"标题\")");
+        QTest::newRow("angle-url")<<QString("[a\\*b](<old name.md>\t'说明')")
+            <<QString{}<<QString("new (v2).md")<<QString("[a\\*b](<new (v2).md>\t'说明')");
+        QTest::newRow("escaped-url")<<QString("[](file\\(1\\).md \"a ) title\")")
+            <<QString{}<<QString("next(2).md")<<QString("[](next\\(2\\).md \"a ) title\")");
+        QTest::newRow("both")<<QString("[旧](a(b c).md \"说明\")")
+            <<QString("新")<<QString("new file.md")<<QString("[新](new%20file.md \"说明\")");
+    }
+
+    void linkEditsPreserveMarkup()
+    {
+        QFETCH(QString,original);
+        QFETCH(QString,label);
+        QFETCH(QString,url);
+        QFETCH(QString,expected);
+        const QString prefix="前言\n正文 ";
+        const auto source=prefix+original+"。";
+        editor->load(source);
+        auto cursor=editor->textCursor();
+        cursor.setPosition(prefix.size()+2);
+        editor->setTextCursor(cursor);
+        const auto revision=editor->document()->revision();
+        editLink([&](QLineEdit *text,QLineEdit *address) {
+            if (!label.isNull()) text->setText(label);
+            if (!url.isNull()) address->setText(url);
+        });
+        QCOMPARE(editor->source(),prefix+expected+"。");
+        if (original==expected) {
+            QCOMPARE(editor->document()->revision(),revision);
+            QVERIFY(!editor->document()->isModified());
+            QVERIFY(!editor->document()->isUndoAvailable());
+            QCOMPARE(editor->textCursor().position(),cursor.position());
+        } else {
+            editor->undo();
+            QCOMPARE(editor->source(),source);
+        }
+    }
+
+    void linkEditsIgnoreStaleContent()
+    {
+        editor->load("[old](one.md)");
+        editLink([this](QLineEdit *,QLineEdit *address) {
+            address->setText("two.md");
+            editor->selectAll();
+            editor->insertPlainText("replacement");
+        });
+        QCOMPARE(editor->source(),"replacement");
+        editor->undo();
+        QCOMPARE(editor->source(),"[old](one.md)");
+    }
+
     void pasteUsesWritingContext()
     {
         if (QGuiApplication::platformName()!="offscreen")
@@ -1066,6 +1346,13 @@ private slots:
         editor->selectAll();
         QTest::keyClick(editor,Qt::Key_V,Qt::ControlModifier|Qt::ShiftModifier);
         QCOMPARE(editor->source(),url);
+        editor->load("接口[0]\\返回]");
+        editor->selectAll();
+        editor->paste();
+        QCOMPARE(editor->source(),"[接口\\[0\\]\\\\返回\\]]("+url+")");
+        const auto links=inlineSpans(editor->source());
+        QCOMPARE(links.size(),1);
+        QCOMPARE(links.first().target,url);
         editor->load("here: `link`");
         editor->moveCursor(QTextCursor::End);
         editor->moveCursor(QTextCursor::Left);
@@ -1084,6 +1371,18 @@ private slots:
         editor->load("");
         editor->paste();
         QCOMPARE(editor->source(),"<"+url+">");
+
+        const auto article=url+"\n\n"+QString("测试段落，含有空格 和标点。\n").repeated(80);
+        QApplication::clipboard()->setText(article);
+        editor->selectAll();
+        editor->paste();
+        QCOMPARE(editor->source(),article);
+        QApplication::clipboard()->setText(url);
+        editor->moveCursor(QTextCursor::Start,QTextCursor::KeepAnchor);
+        editor->paste();
+        QCOMPARE(editor->source(),url);
+        editor->undo();
+        QCOMPARE(editor->source(),article);
     }
 
     void cancelCloseDefersAutosave()
@@ -1247,6 +1546,73 @@ private slots:
         QTest::keyClicks(editor,"/notes/path");
         QCOMPARE(editor->source(),"/notes/path");
         QVERIFY(!w->findChild<QDialog *>("insertMenu"));
+    }
+
+    void typedFences_data()
+    {
+        QTest::addColumn<QString>("indent");
+        QTest::addColumn<QString>("fence");
+        QTest::addColumn<bool>("visual");
+        QTest::newRow("live") << QString() << QString(3,QChar(96)) << true;
+        QTest::newRow("source") << QString() << QString("~~~") << false;
+        QTest::newRow("indented") << QString("  ") << QString(3,QChar(96)) << true;
+    }
+
+    void typedFences()
+    {
+        QFETCH(QString,indent);
+        QFETCH(QString,fence);
+        QFETCH(bool,visual);
+        if (!visual) run("source");
+        const QString opening=indent+fence+"cpp";
+        QTest::keyClicks(editor,opening);
+        QCOMPARE(editor->source(),opening);
+        QTest::keyClick(editor,Qt::Key_Return);
+        QCOMPARE(editor->source(),opening+"\n"+indent+"\n"+indent+fence);
+        QCOMPARE(editor->textCursor().blockNumber(),1);
+        QCOMPARE(editor->textCursor().positionInBlock(),indent.size());
+        QVERIFY(editor->manuscript().at(1).closed);
+        editor->undo();
+        QCOMPARE(editor->source(),opening);
+    }
+
+    void codeAndMathNewlines()
+    {
+        editor->load("~~~text\n    左右\n$$\n~~~");
+        editor->moveCursor(QTextCursor::NextBlock);
+        editor->moveCursor(QTextCursor::EndOfBlock);
+        editor->moveCursor(QTextCursor::Left);
+        QTest::keyClick(editor,Qt::Key_Return);
+        QCOMPARE(editor->source(),"~~~text\n    左\n    右\n$$\n~~~");
+        QCOMPARE(editor->textCursor().positionInBlock(),4);
+        editor->moveCursor(QTextCursor::NextBlock);
+        editor->moveCursor(QTextCursor::EndOfBlock);
+        QTest::keyClick(editor,Qt::Key_Return);
+        QCOMPARE(editor->source(),"~~~text\n    左\n    右\n$$\n\n~~~");
+        run("source");
+        editor->load("$$\nx\n$$");
+        editor->moveCursor(QTextCursor::End);
+        QTest::keyClick(editor,Qt::Key_Return);
+        QCOMPARE(editor->source(),"$$\nx\n$$\n");
+        editor->load("$$");
+        editor->moveCursor(QTextCursor::End);
+        QTest::keyClick(editor,Qt::Key_Return);
+        QCOMPARE(editor->source(),"$$\n\n$$");
+    }
+
+    void literalCodeDelimiters()
+    {
+        run("source");
+        const QString original="~~~~\nx**y\n~~~~";
+        editor->load(original);
+        editor->jumpTo(2);
+        QTest::keyClicks(editor,"~");
+        QCOMPARE(editor->source(),"~~~~~\nx**y\n~~~~");
+        editor->undo();
+        QCOMPARE(editor->source(),original);
+        editor->jumpTo(original.indexOf("**")+1);
+        QTest::keyClick(editor,Qt::Key_Backspace);
+        QCOMPARE(editor->source(),"~~~~\nx*y\n~~~~");
     }
 
     void typedTasksAndCellExit()

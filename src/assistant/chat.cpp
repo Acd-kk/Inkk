@@ -7,6 +7,7 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QSettings>
+#include <utility>
 
 namespace inkk {
 namespace {
@@ -94,7 +95,7 @@ QByteArray ChatConfig::request(const QJsonArray &messages) const
         .toJson(QJsonDocument::Compact);
 }
 
-ChatConfig ChatConfig::load()
+ChatConfig ChatConfig::load(bool credentials)
 {
     QSettings settings;
     ChatConfig config;
@@ -103,7 +104,7 @@ ChatConfig ChatConfig::load()
     if (id>=0 && id<=int(Provider::Gemini)) config.provider=Provider(id);
     config.endpoint = settings.value("chat/server").toString();
     config.model = settings.value("chat/model").toString();
-    if (!config.endpoint.isEmpty())
+    if (credentials && !config.endpoint.isEmpty())
         config.token=vault::read("chat",config.account(),settings.value("chat/remember").toBool());
     return config;
 }
@@ -115,15 +116,34 @@ void StreamDecoder::feed(const QByteArray &chunk,bool final)
     if (final) pending.append('\n');
     qsizetype consumed = 0;
     while (!complete) {
-        const auto newline = pending.indexOf('\n',consumed);
-        if (newline<0) break;
+        const auto newline = pending.indexOf('\n',scanned);
+        if (newline<0) {
+            scanned=pending.size();
+            break;
+        }
         auto line = pending.mid(consumed,newline-consumed).trimmed();
-        consumed = newline+1;
+        consumed = scanned = newline+1;
+        if (line.startsWith("\xef\xbb\xbf")) line.remove(0,3);
         if (line.isEmpty() || line.startsWith(':') || line.startsWith("event:") ||
             line.startsWith("id:") || line.startsWith("retry:")) continue;
         if (line.startsWith("data:")) line = line.mid(5).trimmed();
-        if (line=="[DONE]") {complete=true;break;}
-        const auto doc = QJsonDocument::fromJson(line);
+        if (line.isEmpty()) continue;
+        if (record.isEmpty() && line=="[DONE]") {complete=true;break;}
+        // Some servers send indented JSON instead of NDJSON, or split one
+        // SSE event across several data fields. A quoted brace is ordinary text.
+        bool quoted=false,escape=false;
+        for (const auto c : std::as_const(line)) {
+            if (escape) {escape=false;continue;}
+            if (quoted && c=='\\') escape=true;
+            else if (c=='"') quoted=!quoted;
+            else if (!quoted && (c=='{' || c=='[')) ++depth;
+            else if (!quoted && (c=='}' || c==']')) --depth;
+        }
+        if (!record.isEmpty()) record.append('\n');
+        record.append(line);
+        if (depth>0 && !quoted) continue;
+        const auto doc = QJsonDocument::fromJson(record);
+        record.clear();
         if (!doc.isObject()) {
             error = QObject::tr("返回内容不是可识别的聊天数据。请检查接口地址。");
             break;
@@ -185,6 +205,9 @@ void StreamDecoder::feed(const QByteArray &chunk,bool final)
         if (!error.isEmpty()) break;
     }
     pending.remove(0,consumed);
+    scanned-=consumed;
+    if (complete && error.isEmpty() && (!text.isValidUtf16() || text.contains(QChar::Null)))
+        error=QObject::tr("返回内容不是可识别的聊天数据。请检查接口地址。");
     if (final && error.isEmpty() && !complete) error = QObject::tr("连接提前结束，未应用任何修改。");
     if (complete && text.trimmed().isEmpty() && error.isEmpty()) error = QObject::tr("模型没有返回文字。");
 }
@@ -208,7 +231,18 @@ QNetworkRequest ChatConfig::networkRequest() const
     return request;
 }
 
-ChatClient::ChatClient(QObject *parent) : QObject(parent) {}
+ChatClient::ChatClient(QObject *parent) : QObject(parent)
+{
+    // Avoid laying out and repainting a long paragraph for every token.
+    update.setInterval(32);
+    update.setSingleShot(true);
+    connect(&update,&QTimer::timeout,this,&ChatClient::flush);
+}
+
+ChatClient::~ChatClient()
+{
+    stop();
+}
 
 void ChatClient::send(const ChatConfig &config,const QJsonArray &messages)
 {
@@ -217,6 +251,7 @@ void ChatClient::send(const ChatConfig &config,const QJsonArray &messages)
     if (!err.isEmpty()) { emit finished({},err);return; }
     decoder = {};
     received = 0;
+    delivered = 0;
     reply = manager.post(config.networkRequest(),config.request(messages));
     auto *job = reply.data();
     connect(job,&QIODevice::readyRead,this,[this,job] {
@@ -226,39 +261,62 @@ void ChatClient::send(const ChatConfig &config,const QJsonArray &messages)
         job->deleteLater();
         if (reply!=job) return;
         receive(true);
-        const auto status = job->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        QString error = decoder.error;
-        if (status && (status<200 || status>=300)) error = tr("请求未成功，服务返回 HTTP %1。").arg(status);
-        else if (job->error()!=QNetworkReply::NoError && received<=8*1024*1024)
-            error = tr("无法连接模型服务，请检查网络、证书和地址。");
-        reply = nullptr;
-        emit finished(decoder.text,error);
     });
 }
 
 void ChatClient::receive(bool final)
 {
-    if (!reply || !reply->isOpen()) return;
-    const auto bytes = reply->readAll();
+    auto *job=reply.data();
+    if (!job) return;
+    const auto status=job->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const auto bytes = job->isOpen() ? job->readAll() : QByteArray{};
     received += bytes.size();
-    if (received > 8*1024*1024) {
+    if (status && (status<200 || status>=300))
+        decoder.error=tr("请求未成功，服务返回 HTTP %1。").arg(status);
+    else if (job->error()!=QNetworkReply::NoError)
+        decoder.error=tr("无法连接模型服务，请检查网络、证书和地址。");
+    else if (received > 8*1024*1024)
         decoder.error = tr("模型返回内容过长，已停止接收。");
-        if (!final) reply->abort();
+    else decoder.feed(bytes,final);
+    if (!final && !decoder.complete && decoder.error.isEmpty()) {
+        if (delivered<decoder.text.size() && !update.isActive()) update.start();
         return;
     }
-    const int before = decoder.text.size();
-    decoder.feed(bytes,final);
-    if (before<decoder.text.size()) emit fragment(decoder.text.mid(before));
+    // A terminal marker is sufficient, even when the SSE transport stays open.
+    // A receiver may cancel or start a different job from the final fragment.
+    QPointer<ChatClient> guard(this);
+    flush();
+    if (!guard || reply!=job) return;
+    const auto text=decoder.text,error=decoder.error;
+    stop();
+    emit finished(text,error);
+}
+
+void ChatClient::flush()
+{
+    if (!reply || !decoder.error.isEmpty() || delivered>=decoder.text.size()) return;
+    const auto offset=delivered;
+    delivered=decoder.text.size();
+    emit fragment(decoder.text.mid(offset));
+}
+
+void ChatClient::stop()
+{
+    update.stop();
+    auto *job = reply.data();
+    reply = nullptr;
+    if (job) {
+        disconnect(job,nullptr,this,nullptr);
+        if (job->isRunning()) job->abort();
+        job->deleteLater();
+    }
+    decoder = {};
 }
 
 void ChatClient::cancel()
 {
     if (!reply) return;
-    auto *job = reply.data();
-    reply = nullptr;
-    job->abort();
-    job->deleteLater();
-    decoder = {};
+    stop();
     emit finished({},tr("已停止，原文保持不变。"));
 }
 

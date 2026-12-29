@@ -9,7 +9,8 @@ namespace inkk {
 class ResultDelegate final : public QStyledItemDelegate
 {
 public:
-    enum { Detail=Qt::UserRole+2, CommandRow, Section, Context, Compact };
+    enum { Detail=Qt::UserRole+2, CommandRow, Section, Context, Compact,
+           Pattern=Qt::UserRole+12, Location, Highlight, Origin, GroupStart, LineNumber };
     ResultDelegate(const Theme &theme,QObject *parent) : QStyledItemDelegate(parent),colors(theme) {}
     void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index) const override;
 

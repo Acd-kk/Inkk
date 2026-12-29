@@ -186,6 +186,10 @@ QString webPage(const Publication &pub,bool toc)
         switch (b.kind) {
         case Kind::Heading: {
             const auto tag = "h"+QString::number(b.depth);
+            if (id.isEmpty()) {
+                body += "<"+tag+">"+text+"</"+tag+">";
+                break;
+            }
             body += "<"+tag+" id=\""+id+"\">"+text+"</"+tag+">";
             links += "<a style=\"--indent:"+QString::number(b.depth-1)+"\" href=\"#"+id+"\">"
                      +escaped(withoutMarkup(part.text))+"</a>";

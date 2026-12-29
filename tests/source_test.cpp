@@ -249,6 +249,39 @@ private slots:
         QCOMPARE(editor->source(),text);
     }
 
+    void indentSelectedSourceLines_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("code") << QString("sample.cpp");
+        QTest::newRow("plain") << QString("sample.txt");
+    }
+
+    void indentSelectedSourceLines()
+    {
+        QFETCH(QString,name);
+        QFile file(sandbox.filePath(name));
+        const QString source="一\n\n- 二\nlast";
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(source.toUtf8());
+        file.close();
+        QVERIFY(window->openPath(file.fileName()));
+        QVERIFY(!editor->fileLanguage().isEmpty());
+        auto cursor=QTextCursor(editor->document()->lastBlock());
+        cursor.setPosition(0,QTextCursor::KeepAnchor);
+        editor->setTextCursor(cursor);
+        QTest::keyClick(editor,Qt::Key_Tab);
+        const QString indented="    一\n\n    - 二\nlast";
+        QCOMPARE(editor->source(),indented);
+        QVERIFY(editor->textCursor().hasSelection());
+        QTest::keyClick(editor,Qt::Key_Backtab,Qt::ShiftModifier);
+        QCOMPARE(editor->source(),source);
+        editor->undo();
+        QCOMPARE(editor->source(),indented);
+        editor->undo();
+        QCOMPARE(editor->source(),source);
+        QVERIFY(!editor->document()->isModified());
+    }
+
     void horizontalPositionBelongsToDocument()
     {
         editor->load(QString("data,").repeated(240));

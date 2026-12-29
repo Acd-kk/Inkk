@@ -83,6 +83,8 @@ WorkspaceBrowser::WorkspaceBrowser(WorkspaceIndex &workspace,QSettings &settings
     for (const auto &label:std::as_const(scopeLabels)) scopes->addTab(label);
     controls->addWidget(scopes,1);
     connect(scopes,&QTabBar::currentChanged,this,[this] {
+        if (cursor>=0 && history[cursor].beforeFilter)
+            history[cursor].beforeFilter=FolderView::Position{};
         updateList();
         if (!query->text().isEmpty() && items->model()->rowCount())
             items->setCurrentIndex(items->model()->index(0,0));
@@ -128,7 +130,7 @@ WorkspaceBrowser::WorkspaceBrowser(WorkspaceIndex &workspace,QSettings &settings
         this->settings.setValue("folderSort",saved);
         const auto selected=items->currentPath();
         updateList();
-        items->restore(selected,0);
+        items->restore({selected});
         if (items->currentIndex().isValid()) items->scrollTo(items->currentIndex());
         focusItems();
     });
@@ -169,9 +171,21 @@ WorkspaceBrowser::WorkspaceBrowser(WorkspaceIndex &workspace,QSettings &settings
     connect(items,&FolderView::upRequested,this,ascend);
     connect(up,&QToolButton::clicked,this,ascend);
     connect(query,&QLineEdit::textChanged,this,[this] {
+        if (cursor<0) return;
+        auto &here=history[cursor];
+        const bool active=!query->text().isEmpty();
+        if (active && !here.beforeFilter) {
+            here.beforeFilter=pending ? here.position : items->position();
+            if (pending) here.position={};
+        }
         updateList();
-        if (!query->text().isEmpty() && items->model()->rowCount())
+        if (!active && here.beforeFilter) {
+            here.position=*here.beforeFilter;
+            here.beforeFilter.reset();
+            if (!pending) items->restore(here.position);
+        } else if (active && items->model()->rowCount()) {
             items->setCurrentIndex(items->model()->index(0,0));
+        }
     });
     connect(query,&QLineEdit::returnPressed,this,[this] {
         if (items->currentPath().isEmpty()) return;
@@ -254,6 +268,7 @@ void WorkspaceBrowser::reset()
     history.clear();
     cursor=-1;
     folder.clear();
+    loadingFolder.clear();
     root.clear();
     items->display({});
     pending=false;
@@ -266,8 +281,7 @@ void WorkspaceBrowser::saveLocation()
     where.filter=query->text();
     where.scope=FolderView::Scope(scopes->currentIndex());
     if (pending) return;
-    where.selected=items->currentPath();
-    where.scroll=items->verticalScrollBar()->value();
+    where.position=items->position();
 }
 
 void WorkspaceBrowser::visit(const QString &directory)
@@ -290,7 +304,7 @@ void WorkspaceBrowser::visit(const QString &directory)
     }
     if (folder!=next) {
         history.resize(cursor+1);
-        history.append(Location{next,{},{},0});
+        history.append(Location{next});
         if (history.size()>60) history.removeFirst();
         cursor=history.size()-1;
     }
@@ -314,6 +328,7 @@ void WorkspaceBrowser::showLocation()
 {
     const auto &where=history.at(cursor);
     folder=where.path;
+    loadingFolder.clear();
     pending=true;
     items->display({});
     empty->hide();
@@ -334,13 +349,26 @@ void WorkspaceBrowser::showLocation()
 void WorkspaceBrowser::refresh()
 {
     if (folder.isEmpty() || root!=workspace.path() || isHidden()) return;
+    // Coalesce bursts from the filesystem and the index into one follow-up.
+    // Switching folders always starts a fresh request immediately.
+    if (loadingFolder==folder) {
+        refreshAgain=true;
+        return;
+    }
+    loadingFolder=folder;
+    refreshAgain=false;
     const int request=++revision;
     auto *watch=new QFutureWatcher<FolderListing>(this);
     connect(watch,&QFutureWatcher<FolderListing>::finished,this,[this,watch,request] {
         watch->deleteLater();
         if (request!=revision || cursor<0) return;
+        loadingFolder.clear();
         auto result=watch->result();
         if (result.directory!=folder) return;
+        if (refreshAgain) {
+            refresh();
+            if (!result.readable) return;
+        }
         // A watcher can fire while the user is scrolling, filtering or using
         // the keyboard. Preserve the location at delivery, not at scan start.
         saveLocation();
@@ -353,9 +381,8 @@ void WorkspaceBrowser::refresh()
         }
         items->display(std::move(result.items));
         updateList();
-        const auto where=history.at(cursor);
-        items->restore(where.selected,where.scroll);
-        if (!items->currentIndex().isValid() && !query->text().isEmpty() && items->model()->rowCount())
+        items->restore(history.at(cursor).position);
+        if (items->currentPath().isEmpty() && !query->text().isEmpty() && items->model()->rowCount())
             items->setCurrentIndex(items->model()->index(0,0));
         if (!result.readable) empty->setText(tr("无法读取此文件夹"));
     });
@@ -464,7 +491,12 @@ void WorkspaceBrowser::remap(const QString &from,const QString &to)
     saveLocation();
     for (auto &location:history) {
         replace(location.path);
-        replace(location.selected);
+        replace(location.position.selected);
+        replace(location.position.top);
+        if (location.beforeFilter) {
+            replace(location.beforeFilter->selected);
+            replace(location.beforeFilter->top);
+        }
     }
     for (int i=history.size()-1;i>=0;--i) {
         if (!history.at(i).path.isEmpty()) continue;
@@ -472,7 +504,7 @@ void WorkspaceBrowser::remap(const QString &from,const QString &to)
         if (cursor>=i) --cursor;
     }
     if (cursor<0 && !root.isEmpty()) {
-        if (history.isEmpty() || history.constFirst().path!=root) history.prepend(Location{root,{},{},0});
+        if (history.isEmpty() || history.constFirst().path!=root) history.prepend(Location{root});
         cursor=0;
     }
     for (int i=history.size()-1;i>0;--i) {
@@ -480,7 +512,7 @@ void WorkspaceBrowser::remap(const QString &from,const QString &to)
         history.removeAt(i);
         if (cursor>=i) --cursor;
     }
-    if (cursor>=0 && (folder!=history.at(cursor).path || items->currentPath()!=history.at(cursor).selected)) {
+    if (cursor>=0 && (folder!=history.at(cursor).path || items->currentPath()!=history.at(cursor).position.selected)) {
         folder=history.at(cursor).path;
         if (!isHidden()) showLocation();
         else {

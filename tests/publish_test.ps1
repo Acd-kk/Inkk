@@ -22,11 +22,21 @@ function Assert-InkkContents {
 }
 
 function Assert-InkkChecksums {
+    param([string[]]$Include = @(), [string[]]$Exclude = @())
+    $listed = @{}
     foreach ($line in Get-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt')) {
         if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw "Bad checksum entry: $line" }
+        if ($listed.ContainsKey($Matches[2])) { throw "Duplicate checksum: $line" }
+        $listed[$Matches[2]] = $true
         if ((Get-FileHash -LiteralPath (Join-Path $dist $Matches[2])).Hash -ne $Matches[1]) {
             throw "Checksum mismatch: $line"
         }
+    }
+    foreach ($name in $Include) {
+        if (!$listed.ContainsKey($name)) { throw "Missing checksum: $name" }
+    }
+    foreach ($name in $Exclude) {
+        if ($listed.ContainsKey($name)) { throw "Unexpected checksum: $name" }
     }
 }
 
@@ -34,16 +44,38 @@ Publish-InkkRelease -Stage (New-InkkFixture 'one' -Extras) -Destination $dist
 Assert-InkkChecksums
 $note = Join-Path $dist 'Inkk\my notes.md'
 [IO.File]::WriteAllText($note,'do not change')
+$deb = 'inkk_0.6.0_amd64.deb'
+$dmg = 'Inkk-0.5.1-macOS-universal.dmg'
+$unlisted = 'inkk_0.6.0_arm64.deb'
+$unrelated = 'Other-0.6.0-macOS-arm64.dmg'
+$missing = 'Inkk-0.6.0-macOS-x86_64.dmg'
+$manifest = Join-Path $dist 'SHA256SUMS.txt'
+foreach ($name in @($deb,$dmg,$unlisted,$unrelated)) {
+    $path = Join-Path $dist $name
+    [IO.File]::WriteAllText($path,"original $name")
+    if ($name -ne $unlisted) {
+        $sha = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
+        Add-Content -LiteralPath $manifest -Encoding ASCII -Value "$sha  $name"
+    }
+}
+Add-Content -LiteralPath $manifest -Encoding ASCII -Value "$sha  $missing"
 foreach ($unused in 1..2) {
     Publish-InkkRelease -Stage (New-InkkFixture 'two') -Destination $dist
     Assert-InkkContents 'Inkk/Inkk.exe' 'two Inkk/Inkk.exe'
     Assert-InkkContents 'Inkk/my notes.md' 'do not change'
-    Assert-InkkChecksums
+    Assert-InkkChecksums -Include @($deb,$dmg) -Exclude @($unlisted,$unrelated,$missing)
     foreach ($obsolete in @('Inkk/optional.dll','Inkk-Setup-x64.exe')) {
         if (Test-Path -LiteralPath (Join-Path $dist $obsolete)) { throw "Left behind $obsolete" }
     }
     if ((Get-ChildItem -LiteralPath $dist -Directory | Measure-Object).Count -ne 1) { throw 'Unexpected old release.' }
 }
+
+# A changed package remains on disk without being endorsed by a new checksum.
+[IO.File]::WriteAllText((Join-Path $dist $dmg),'replacement')
+Publish-InkkRelease -Stage (New-InkkFixture 'two') -Destination $dist
+Assert-InkkChecksums -Include $deb -Exclude @($dmg,$unlisted,$unrelated,$missing)
+Assert-InkkContents $dmg 'replacement'
+foreach ($name in @($deb,$unlisted,$unrelated)) { Assert-InkkContents $name "original $name" }
 
 # A locked program file must roll back files already replaced in this batch.
 $theme = Join-Path $dist 'Inkk\theme.toml'
@@ -72,7 +104,7 @@ if (!$failed) { throw 'Replaced a custom theme.' }
 Assert-InkkContents 'Inkk/Inkk.exe' 'two Inkk/Inkk.exe'
 Assert-InkkContents 'Inkk/theme.toml' 'custom'
 Assert-InkkContents 'Inkk/my notes.md' 'do not change'
-foreach ($bad in @('../draft.md','Inkk/photo.png','Inkk/../Inkk.exe','Inkk/profile/settings.ini','Inkk-source-old.zip')) {
+foreach ($bad in @($deb,$dmg,'../draft.md','Inkk/photo.png','Inkk/../Inkk.exe','Inkk/profile/settings.ini','Inkk-source-old.zip')) {
     if (Test-InkkPackageName $bad) { throw "Accepted an unmanaged file: $bad" }
 }
 $archive = Join-Path $workspace 'sources.zip'

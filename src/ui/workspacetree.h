@@ -1,9 +1,12 @@
 #pragma once
 
 #include "theme.h"
+#include <QSet>
 #include <QTreeWidget>
+#include <optional>
 
 namespace inkk {
+struct Library;
 
 class WorkspaceTree final : public QTreeWidget
 {
@@ -12,6 +15,11 @@ public:
     static constexpr int Pinned = Qt::UserRole+5;
     explicit WorkspaceTree(const Theme &theme);
     bool deferRefresh();
+    struct FileChanges {
+        QSet<QString> removed;
+        QList<qsizetype> added;
+    };
+    std::optional<FileChanges> updateListing(const Library &library);
 
 signals:
     void refreshRequested();
@@ -24,10 +32,13 @@ protected:
 
 private:
     const Theme &colors;
+    Theme itemColors{};
+    QStringList files, folders;
+    QSet<QString> deferred;
     mutable QIcon pin;
     mutable QColor pinColor;
     int hoverY = -1;
-    bool folderPressed = false;
+    bool rowPressed = false;
     bool refreshPending = false;
 };
 

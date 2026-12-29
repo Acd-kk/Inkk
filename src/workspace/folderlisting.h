@@ -9,6 +9,7 @@ struct FolderItem {
     qint64 modified = 0;
     int children = -1;
     bool folder = false, pinned = false, markdown = false;
+    bool operator==(const FolderItem &) const = default;
 };
 
 struct FolderListing {

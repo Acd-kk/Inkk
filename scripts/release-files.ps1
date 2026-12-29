@@ -40,7 +40,7 @@ function Remove-InkkScratch {
 
 function New-InkkSourceArchive {
     param([string]$Project,[string]$OutputFile)
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::Open($OutputFile,[IO.Compression.ZipArchiveMode]::Create)
     try {
         $entries = [Collections.Generic.List[string]]::new()
@@ -103,6 +103,7 @@ function Publish-InkkRelease {
     $manifest = 'SHA256SUMS.txt'
     $old = @{}
     $fresh = @{}
+    $otherPlatforms = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($folder in @($incoming,$root)) {
         if ((Get-Item -LiteralPath $folder -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
             throw "Unexpected link $folder"
@@ -115,6 +116,10 @@ function Publish-InkkRelease {
                 $name = $Matches[2]
                 $hash = $Matches[1]
                 if (Test-InkkPackageName $name) { $old[$name] = $hash }
+                elseif ($name -cmatch '^inkk_[0-9]+\.[0-9]+\.[0-9]+_(amd64|arm64|armhf|i386|riscv64|ppc64el|s390x)\.deb$' -or
+                        $name -cmatch '^Inkk-[0-9]+\.[0-9]+\.[0-9]+-macOS-(universal|arm64|x86_64)\.dmg$') {
+                    $otherPlatforms[$name] = $hash
+                }
             }
         }
     }
@@ -126,7 +131,19 @@ function Publish-InkkRelease {
     foreach ($name in @('Inkk/Inkk.exe','Inkk-Windows-x64.zip','Inkk-source.zip','Inkk-Guide-zh_CN.pdf')) {
         if (!$fresh.ContainsKey($name)) { throw "Missing release file $name" }
     }
-    $lines = foreach ($name in ($fresh.Keys | Sort-Object)) { $fresh[$name]+'  '+$name }
+    # Only carry forward previously verified packages. Keep them outside both
+    # dictionaries used to plan Windows file replacements and removals.
+    $checksums = $fresh.Clone()
+    if ($otherPlatforms.Count) {
+        foreach ($item in Get-ChildItem -LiteralPath $root -File -Force) {
+            if (!$otherPlatforms.ContainsKey($item.Name) -or
+                $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $item.LinkType) { continue }
+            try { $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }
+            catch { continue }
+            if ($hash -eq $otherPlatforms[$item.Name]) { $checksums[$item.Name] = $hash.ToLowerInvariant() }
+        }
+    }
+    $lines = foreach ($name in ($checksums.Keys | Sort-Object)) { $checksums[$name]+'  '+$name }
     [IO.File]::WriteAllLines((Join-Path $incoming $manifest),[string[]]$lines,[Text.UTF8Encoding]::new($false))
 
     # Only replace files from our last recorded package. Leave personal notes

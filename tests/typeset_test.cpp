@@ -63,6 +63,29 @@ private slots:
             QVERIFY(!out.error.isEmpty());
         }
     }
+
+    void renderingOnShortLivedThreads()
+    {
+        // Each batch export owns a temporary thread pool. Reuse both engines
+        // within a batch, then exercise their teardown and recreation.
+        const auto theme=themeFor(false);
+        for (int round=0;round<2;++round) {
+            Figure math,diagram,inlineMath;
+            QThreadPool pool;
+            pool.setMaxThreadCount(1);
+            pool.setStackSize(8*1024*1024);
+            pool.start([&] {
+                math=renderFigure(FigureType::Math,"a^2+b^2=c^2",{},theme);
+                diagram=renderFigure(FigureType::Diagram,"flowchart LR\nA --> B",{},theme);
+                inlineMath=renderFigure(FigureType::InlineMath,"x+y",{},theme);
+            });
+            QVERIFY(pool.waitForDone(15000));
+            QVERIFY2(math.valid(),qPrintable(math.error));
+            QVERIFY2(diagram.valid(),qPrintable(diagram.error));
+            QVERIFY2(inlineMath.valid(),qPrintable(inlineMath.error));
+        }
+    }
+
     void images()
     {
         QTemporaryDir dir;

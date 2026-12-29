@@ -2,12 +2,13 @@
 #include "appearance.h"
 #include "dialog.h"
 
+#include <QAbstractListModel>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
+#include <QListView>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
@@ -21,6 +22,77 @@
 
 namespace inkk {
 namespace {
+// The combobox already owns every family. Filtering should only build a list
+// of row numbers, not a second set of items and tooltips on every keystroke.
+class FontOptions final : public QAbstractListModel
+{
+public:
+    FontOptions(const QComboBox *picker,int height,const QString &empty,QListView *view)
+        : QAbstractListModel(view),picker(picker),height(height),empty(empty)
+    {
+        names.reserve(picker->count());
+        for (int i=0;i<picker->count();++i) names.append(normalize(picker->itemText(i)));
+    }
+    int search(const QString &input)
+    {
+        const auto term=normalize(input.trimmed());
+        beginResetModel();
+        rows.clear();
+        int best=-1,rank=3;
+        for (int i=0;i<names.size();++i) {
+            const auto &name=names.at(i);
+            const auto pos=name.indexOf(term);
+            if (pos<0) continue;
+            // Keep fixed-pitch fonts first for code. Prefer the exact family
+            // on Enter, then a prefix, then a match inside a longer name.
+            const int score=term.isEmpty() ? int(i!=picker->currentIndex()) :
+                            pos>0 ? 2 : name.size()==term.size() ? 0 : 1;
+            if (score<rank) {
+                best=rows.size();
+                rank=score;
+            }
+            rows.append(i);
+        }
+        endResetModel();
+        return best;
+    }
+    int rowCount(const QModelIndex &parent={}) const override
+    {
+        return parent.isValid() ? 0 : qMax(1,int(rows.size()));
+    }
+    Qt::ItemFlags flags(const QModelIndex &index) const override
+    {
+        if (!index.isValid() || rows.isEmpty()) return Qt::NoItemFlags;
+        return Qt::ItemIsEnabled|Qt::ItemIsSelectable;
+    }
+    QVariant data(const QModelIndex &index,int role) const override
+    {
+        if (!index.isValid()) return {};
+        if (role==Qt::SizeHintRole) return QSize(0,height);
+        if (rows.isEmpty()) return role==Qt::DisplayRole ? QVariant(empty) : QVariant{};
+        const int i=rows.at(index.row());
+        switch (role) {
+        case Qt::AccessibleTextRole:
+        case Qt::DisplayRole:
+        case Qt::ToolTipRole: return picker->itemText(i);
+        case Qt::CheckStateRole: return i==picker->currentIndex() ? Qt::Checked : Qt::Unchecked;
+        case Qt::UserRole: return i;
+        case Qt::UserRole+1: return picker->itemData(i);
+        default: return {};
+        }
+    }
+private:
+    static QString normalize(const QString &text)
+    {
+        return text.toCaseFolded().remove(' ').remove('-').remove('_');
+    }
+    const QComboBox *picker;
+    int height;
+    QString empty;
+    QStringList names;
+    QList<int> rows;
+};
+
 class FontRow final : public QStyledItemDelegate
 {
 public:
@@ -39,7 +111,7 @@ public:
         }
         if (index.data(Qt::CheckStateRole).toInt()==Qt::Checked)
             icon(Glyph::Check,colors.link().color(),15).paint(p,8,row.center().y()-7,15,15);
-        const int swatch=qBound(66,row.width()/3,93);
+        const int swatch=qBound(55,row.width()/3,93);
         const auto label=row.adjusted(25,0,-swatch-3,0);
         p->setFont(option.font);
         p->setPen(highlighted ? colors.link().color() : colors.text().color());
@@ -166,6 +238,7 @@ void FontPicker::browse(const QString &initial)
     auto *filter=new QLineEdit;
     filter->setObjectName("fontSearch");
     filter->setPlaceholderText(tr("搜索字体"));
+    filter->setAccessibleName(filter->placeholderText());
     filter->setFixedHeight(row);
     header->addWidget(filter,1);
     auto *close=toolButton(Glyph::Close,Dialog::tr("关闭"),13);
@@ -180,8 +253,14 @@ void FontPicker::browse(const QString &initial)
     line->setObjectName("fontMenuLine");
     line->setFixedHeight(1);
     column->addWidget(line);
-    auto *list=new QListWidget;
+    auto *list=new QListView;
+    auto *options=new FontOptions(this,row,tr("没有匹配的字体"),list);
+    list->setModel(options);
     list->setObjectName("fontOptions");
+    list->setFrameShape(QFrame::NoFrame);
+    list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    list->setAutoFillBackground(false);
+    list->viewport()->setAutoFillBackground(false);
     list->setAccessibleName(accessibleName());
     list->setItemDelegate(new FontRow(monospace,list));
     list->setFocusPolicy(Qt::NoFocus);
@@ -206,44 +285,28 @@ void FontPicker::browse(const QString &initial)
     const int capacity=qBound(1,((down ? below : above)-fixed)/row,5);
     const int span=qMin(area.width(),qBound(220,width(),304));
     // Keep the edge next to the field fixed while filtering the list.
-    auto search=[this,list,row,box,anchor,area,fixed,span,capacity,down](const QString &text) {
-        const auto prefix=text.trimmed();
-        list->clear();
-        int selected=0;
-        for (int i=0;i<count();++i) {
-            const auto name=itemText(i);
-            if (!name.contains(prefix,Qt::CaseInsensitive)) continue;
-            if ((prefix.isEmpty() && i==currentIndex()) ||
-                (!prefix.isEmpty() && !name.compare(prefix,Qt::CaseInsensitive))) selected=list->count();
-            auto *option=new QListWidgetItem(name,list);
-            option->setToolTip(name);
-            option->setSizeHint({0,row});
-            option->setData(Qt::UserRole,i);
-            option->setData(Qt::UserRole+1,itemData(i));
-            option->setFlags(Qt::ItemIsEnabled|Qt::ItemIsSelectable);
-            if (i==currentIndex()) option->setData(Qt::CheckStateRole,Qt::Checked);
-        }
-        if (!list->count()) {
-            auto *empty=new QListWidgetItem(tr("没有匹配的字体"),list);
-            empty->setFlags(Qt::NoItemFlags);
-            empty->setSizeHint({0,row});
-        } else list->setCurrentRow(selected);
-        const int height=fixed+row*qMin(capacity,list->count());
+    auto search=[list,options,row,box,anchor,area,fixed,span,capacity,down](const QString &text) {
+        const auto selected=options->search(text);
+        list->setCurrentIndex(options->index(selected));
+        list->viewport()->setCursor(selected<0 ? Qt::ArrowCursor : Qt::PointingHandCursor);
+        const int height=fixed+row*qMin(capacity,options->rowCount());
         const int x=qBound(area.left(),anchor.left(),area.right()-span+1);
         const int y=down ? anchor.bottom()+1+gap : anchor.top()-gap-height;
         box->setFixedSize(span+2*shadow,height+2*shadow);
         box->move(x-shadow,y-shadow);
-        if (list->currentItem()) list->scrollToItem(list->currentItem(),QAbstractItemView::PositionAtCenter);
+        if (selected>=0) list->scrollTo(list->currentIndex(),QAbstractItemView::PositionAtCenter);
     };
     auto choose=[this,box,list] {
-        auto *option=list->currentItem();
-        if (!option || !option->data(Qt::UserRole).isValid()) return;
-        setCurrentIndex(option->data(Qt::UserRole).toInt());
+        const auto option=list->currentIndex().data(Qt::UserRole);
+        if (!option.isValid()) return;
+        setCurrentIndex(option.toInt());
+        emit activated(currentIndex());
+        emit textActivated(currentText());
         box->accept();
     };
     connect(filter,&QLineEdit::textChanged,box,search);
     connect(filter,&QLineEdit::returnPressed,box,choose);
-    connect(list,&QListWidget::itemClicked,box,choose);
+    connect(list,&QListView::clicked,box,choose);
     connect(box,&QDialog::finished,this,[this] {
         popup.clear();
         QComboBox::hidePopup();
@@ -252,10 +315,15 @@ void FontPicker::browse(const QString &initial)
     });
     new QShortcut(QKeySequence(Qt::Key_F4),box,box,&QDialog::reject);
     new QShortcut(QKeySequence(Qt::ALT|Qt::Key_Up),box,box,&QDialog::reject);
-    for (const int key : {Qt::Key_Up,Qt::Key_Down}) {
-        new QShortcut(QKeySequence(key),box,[key,list] {
-            if (list->count() && list->item(0)->data(Qt::UserRole).isValid())
-                list->setCurrentRow((list->currentRow()+(key==Qt::Key_Up?-1:1)+list->count())%list->count());
+    for (const int key : {Qt::Key_Up,Qt::Key_Down,Qt::Key_PageUp,Qt::Key_PageDown}) {
+        new QShortcut(QKeySequence(key),box,[key,list,options,capacity] {
+            const int current=list->currentIndex().row(), count=options->rowCount();
+            if (current<0) return;
+            const bool page=key==Qt::Key_PageUp || key==Qt::Key_PageDown;
+            const int step=key==Qt::Key_Up || key==Qt::Key_PageUp ? -1 : 1;
+            const int next=page ? qBound(0,current+step*capacity,count-1) : (current+step+count)%count;
+            list->setCurrentIndex(options->index(next));
+            list->scrollTo(list->currentIndex());
         });
     }
     filter->setText(initial);
@@ -264,6 +332,6 @@ void FontPicker::browse(const QString &initial)
     watchPopup(box,shadow);
     update();
     filter->setFocus();
-    if (list->currentItem()) list->scrollToItem(list->currentItem(),QAbstractItemView::PositionAtCenter);
+    if (list->currentIndex().isValid()) list->scrollTo(list->currentIndex(),QAbstractItemView::PositionAtCenter);
 }
 } // namespace inkk

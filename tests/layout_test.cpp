@@ -10,7 +10,8 @@
 using namespace inkk;
 
 namespace {
-QImage renderPage(PaperLayout *paper, int caret, qreal scale, const QColor &background)
+QImage renderPage(PaperLayout *paper, int caret, qreal scale, const QColor &background,
+                  const QTextCursor &selection={})
 {
     QImage image((paper->documentSize()*scale).toSize(),QImage::Format_RGB32);
     image.setDevicePixelRatio(scale);
@@ -18,6 +19,11 @@ QImage renderPage(PaperLayout *paper, int caret, qreal scale, const QColor &back
     QPainter painter(&image);
     QAbstractTextDocumentLayout::PaintContext context;
     context.cursorPosition=caret;
+    if (selection.hasSelection()) {
+        QTextCharFormat highlight;
+        highlight.setBackground(Qt::yellow);
+        context.selections.append({selection,highlight});
+    }
     paper->draw(&painter,context);
     return image;
 }
@@ -151,6 +157,72 @@ private slots:
         QCOMPARE(edit.source(),"正文");
     }
 
+    void selectionInsideTable()
+    {
+        MarkdownEditor editor;
+        editor.load("| 城市 | 日期 |\n| --- | --- |\n| 上海 | 周五 |");
+        auto *layout=static_cast<PaperLayout *>(editor.document()->documentLayout());
+        const auto bg=editor.writingStyle().colors.paper;
+        const auto empty=renderPage(layout,-1,1.,bg);
+        const auto title=renderPage(layout,-1,1.,bg,editor.document()->find("城市"));
+        const auto body=renderPage(layout,-1,1.,bg,editor.document()->find("上海"));
+        QVERIFY(title!=empty);
+        QCOMPARE(body,title);
+        QVERIFY(!editor.document()->isModified());
+    }
+
+    void escapedLinkLabel()
+    {
+        MarkdownEditor editor;
+        const QString title=QStringLiteral(R"(接口[0]，C:\目录\[1] 和 ])");
+        const auto source="见 ["+escapeLinkLabel(title)+"](note.md) 与 [a\\q](other.md)";
+        editor.load(source);
+        const auto visible=[&] {
+            auto text=editor.document()->firstBlock().text();
+            const auto ranges=editor.document()->firstBlock().layout()->formats();
+            for (const auto &r:ranges) {
+                if (r.format.foreground().color().alpha()!=0) continue;
+                for (int j=r.start;j<r.start+r.length;++j) text[j]=QChar::Null;
+            }
+            return text.remove(QChar::Null);
+        };
+        QCOMPARE(visible(),"见 "+title+" 与 a\\q");
+        QCOMPARE(visible(),withoutMarkup(source));
+        auto cursor=editor.textCursor();
+        cursor.setPosition(source.indexOf("接口"));
+        editor.setTextCursor(cursor);
+        QCOMPARE(visible(),source.left(source.indexOf(" 与 "))+" 与 a\\q");
+        editor.moveCursor(QTextCursor::End);
+        QCOMPARE(visible(),withoutMarkup(source));
+        editor.configure(editor.writingStyle(),{},false,false,false);
+        QCOMPARE(visible(),source);
+        QCOMPARE(editor.source(),source);
+        QVERIFY(!editor.document()->isModified() && !editor.document()->isUndoAvailable());
+    }
+
+    void composingInsideTable()
+    {
+        MarkdownEditor editor;
+        const QString before="| A | B |\n| --- | --- |\n| 一 | 二 |";
+        editor.load(before);
+        auto *layout=static_cast<PaperLayout *>(editor.document()->documentLayout());
+        auto cursor=editor.textCursor();
+        cursor.setPosition(before.indexOf("一"));
+        editor.setTextCursor(cursor);
+        QCOMPARE(layout->rectFor(2).height(),0.);
+        QInputMethodEvent compose("di",{});
+        QApplication::sendEvent(&editor,&compose);
+        QCOMPARE(editor.source(),before);
+        QVERIFY(layout->rectFor(2).height()>0);
+        QCOMPARE(cursor.block().layout()->preeditAreaText(),"di");
+        QInputMethodEvent commit;
+        commit.setCommitString("第");
+        QApplication::sendEvent(&editor,&commit);
+        QCOMPARE(editor.source(),QString(before).replace("一","第一"));
+        editor.undo();
+        QCOMPARE(editor.source(),before);
+    }
+
     void syntaxFamilies()
     {
         WritingStyle style;
@@ -233,6 +305,50 @@ private slots:
                 QCOMPARE(current.blocks,full.blocks);
                 QCOMPARE(current.owner,full.owner);
                 QCOMPARE(current.offsets,full.offsets);
+            }
+        }
+    }
+
+    void closeFormulaAfterLongList()
+    {
+        MarkdownEditor live,clean;
+        WritingStyle style;
+        style.colors=themeFor(false);
+        for (auto *ed : {&live,&clean}) {
+            ed->setAttribute(Qt::WA_DontShowOnScreen);
+            ed->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+            ed->resize(760,480);
+            ed->configure(style,{},true,false,false);
+            ed->show();
+        }
+        const auto prefix=QString("1. 周记 **笔记**\n1. _回顾_\n").repeated(50)+"\n";
+        live.load(prefix+"$$\n"+QString("a +\n").repeated(30)+"b");
+        live.moveCursor(QTextCursor::End);
+        const int start=live.source().size();
+        auto *a=qobject_cast<PaperLayout *>(live.document()->documentLayout());
+        auto *b=qobject_cast<PaperLayout *>(clean.document()->documentLayout());
+        QVERIFY(a && b);
+        const int opening=prefix.count('\n');
+        QCOMPARE(a->model().at(opening).kind,Kind::Text);
+        live.replaceRange(start,start,"\n$$\n\n## 附录");
+        for (int i=0;i<3;++i) {
+            if (i==1) live.undo();
+            if (i==2) live.redo();
+            QCOMPARE(a->model().at(opening).kind,i==1 ? Kind::Text : Kind::Math);
+            clean.load(live.source());
+            auto cursor=clean.textCursor();
+            cursor.setPosition(live.textCursor().position());
+            clean.setTextCursor(cursor);
+            b->refresh();
+            QCOMPARE(a->model().blocks,b->model().blocks);
+            QCOMPARE(a->documentSize(),b->documentSize());
+            for (int row=0;row<live.document()->blockCount();++row) {
+                QCOMPARE(a->rectFor(row),b->rectFor(row));
+                QCOMPARE(a->visibleStart(row),b->visibleStart(row));
+                const auto x=live.document()->findBlockByNumber(row);
+                const auto y=clean.document()->findBlockByNumber(row);
+                QCOMPARE(x.layout()->lineCount(),y.layout()->lineCount());
+                QCOMPARE(x.layout()->formats(),y.layout()->formats());
             }
         }
     }

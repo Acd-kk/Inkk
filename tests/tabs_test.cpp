@@ -165,6 +165,32 @@ private slots:
         QVERIFY(tabs->parentWidget()->rect().contains(tabs->tabRect(1).translated(tabs->pos())));
     }
 
+    void touchpadAndWheelKeepSeparateSteps()
+    {
+        openMany(12);
+        tabs->setCurrentIndex(0);
+        const auto pos=tabs->tabRect(1).center();
+        const auto roll=[&](QPoint pixels,QPoint angle){
+            QWheelEvent event(pos,tabs->mapToGlobal(pos),pixels,angle,Qt::NoButton,
+                              Qt::NoModifier,Qt::NoScrollPhase,false);
+            QApplication::sendEvent(tabs,&event);
+        };
+        roll({},{0,-115});
+        QCOMPARE(tabs->x(),0);
+        roll({-8,0},{});
+        QCOMPARE(tabs->x(),0);
+        roll({-46,0},{});
+        const int slot=tabs->tabRect(0).width();
+        QCOMPARE(tabs->x(),-slot);
+        roll({-50,0},{});
+        roll({0,-4},{});
+        QCOMPARE(tabs->x(),-slot);
+        roll({0,-52},{});
+        QCOMPARE(tabs->x(),-2*slot);
+        QCOMPARE(tabs->currentIndex(),0);
+        QCOMPARE(editor->source(),"note-0.md");
+    }
+
     void saveProtectionAndReopen()
     {
         openMany(4);
@@ -201,6 +227,46 @@ private slots:
         QCOMPARE(tabs->currentIndex(),0);
         run("clearRecent");
         QVERIFY(!action("reopenTab")->isEnabled());
+    }
+
+    void closeSavedKeepsChangedBackgroundCopies()
+    {
+        openMany(3);
+        QVERIFY(QFile::remove(sandbox.filePath("note-0.md")));
+        QVERIFY(!write("note-1.md","NOTE-1.MD").isEmpty());
+        // Both changes happen while note-2 is active, before any watcher tick.
+        run("closeSaved");
+        QCOMPARE(tabs->count(),2);
+        QVERIFY(!action("closeSaved")->isEnabled());
+        tabs->setCurrentIndex(0);
+        QCOMPARE(editor->source(),"note-0.md");
+        tabs->setCurrentIndex(1);
+        QCOMPARE(editor->source(),"note-1.md");
+    }
+
+    void renameCannotTakeOverMissingTab()
+    {
+        openMany(2);
+        const auto missing=sandbox.filePath("note-0.md");
+        QVERIFY(QFile::remove(missing));
+        bool refused=false;
+        QTimer::singleShot(0,window.get(),[&refused] {
+            auto *box=qobject_cast<Dialog *>(QApplication::activeModalWidget());
+            auto *input=box ? box->findChild<QLineEdit *>("entryName") : nullptr;
+            auto *submit=box ? box->findChild<QPushButton *>("dialogPrimary") : nullptr;
+            if (input && submit) {
+                input->setText("note-0"); // The .md extension is inferred.
+                submit->click();
+                refused=box->isVisible() && box->findChild<QWidget *>("dialogError")->isVisible();
+            }
+            if (auto *modal=QApplication::activeModalWidget()) modal->close();
+        });
+        run("rename");
+        QVERIFY(refused);
+        QVERIFY(!QFileInfo::exists(missing));
+        QVERIFY(QFileInfo::exists(sandbox.filePath("note-1.md")));
+        QCOMPARE(tabs->count(),2);
+        QCOMPARE(editor->source(),"note-1.md");
     }
 
     void reopeningUsesTabOrderAndSkipsMissingFiles()
@@ -433,6 +499,116 @@ private slots:
         QTRY_VERIFY(!all->isDown());
         run("focus");
         QTRY_VERIFY(all->isVisible());
+    }
+
+    void closingRangeKeepsItsImmediateSuccessor()
+    {
+        openMany(9);
+        tabs->setCurrentIndex(1);
+        all->click();
+        auto *filter=window->findChild<QLineEdit *>("tabSearch");
+        auto *rows=window->findChild<QListWidget *>("openTabs");
+        QTRY_VERIFY(filter && filter->hasFocus() && rows);
+        QTest::keyClick(filter,Qt::Key_Down,Qt::ShiftModifier);
+        QTest::keyClick(filter,Qt::Key_Down,Qt::ShiftModifier);
+        QCOMPARE(rows->selectedItems().size(),3);
+        QTest::keySequence(filter,action("close")->shortcut());
+        QCOMPARE(tabs->count(),6);
+        QCOMPARE(rows->currentRow(),1);
+        QCOMPARE(rows->currentItem()->text(),"note-4.md");
+        QCOMPARE(editor->source(),"note-4.md");
+        QTest::keySequence(filter,action("close")->shortcut());
+        QCOMPARE(tabs->count(),5);
+        QCOMPARE(rows->currentItem()->text(),"note-5.md");
+        QCOMPARE(editor->source(),"note-5.md");
+        QTest::keyClick(filter,Qt::Key_Escape);
+    }
+
+    void selectOnlyFilteredTabs()
+    {
+        openMany(3);
+        for (auto path:{"north/release/README.md","south/release/README.md","north/review/README.md"})
+            QVERIFY(window->openPath(write(path)));
+        auto *front=editor->document();
+        all->click();
+        auto *filter=window->findChild<QLineEdit *>("tabSearch");
+        auto *rows=window->findChild<QListWidget *>("openTabs");
+        auto *select=window->findChild<QToolButton *>("selectMatchingTabs");
+        auto *close=window->findChild<QToolButton *>("closeSelectedTabs");
+        QTRY_VERIFY(filter && filter->hasFocus() && rows && select && close);
+        QCOMPARE(QDir::fromNativeSeparators(tabs->tabText(3)),"README · north/release");
+        QCOMPARE(QDir::fromNativeSeparators(tabs->tabText(4)),"README · south/release");
+        QCOMPARE(tabs->tabText(5),"README · review");
+        filter->setText("README   RELEASE");
+        QCOMPARE(rows->count(),2);
+        QTest::keySequence(filter,QKeySequence("Ctrl+Shift+A"));
+        QCOMPARE(rows->selectedItems().size(),2);
+        QVERIFY(close->isVisible());
+        QTest::mouseClick(select,Qt::LeftButton);
+        QCOMPARE(rows->selectedItems().size(),1);
+        QVERIFY(!close->isVisible());
+        QTest::mouseClick(select,Qt::LeftButton);
+        QCOMPARE(rows->selectedItems().size(),2);
+        filter->setText("north  readme");
+        QCOMPARE(rows->count(),2);
+        QVERIFY(!close->isVisible());
+        QCOMPARE(rows->selectedItems().size(),1);
+        filter->setText("release readme");
+        QTest::mouseClick(select,Qt::LeftButton);
+        QTest::mouseClick(close,Qt::LeftButton);
+        QCOMPARE(tabs->count(),4);
+        QCOMPARE(editor->document(),front);
+        QCOMPARE(tabs->tabText(3),"README.md");
+        QVERIFY(!select->isEnabled() && !close->isVisible());
+        QTest::keySequence(filter,action("close")->shortcut());
+        QCOMPARE(tabs->count(),4);
+        filter->clear();
+        QCOMPARE(rows->count(),4);
+        QVERIFY(select->isEnabled());
+        QTest::keyClick(filter,Qt::Key_Escape);
+    }
+
+    void customCloseShortcutTakesPrecedence()
+    {
+        openMany(8);
+        const QKeySequence closeKey("Ctrl+Shift+A");
+        action("close")->setShortcut(closeKey);
+        all->click();
+        auto *filter=window->findChild<QLineEdit *>("tabSearch");
+        auto *rows=window->findChild<QListWidget *>("openTabs");
+        auto *select=window->findChild<QToolButton *>("selectMatchingTabs");
+        QTRY_VERIFY(filter && filter->hasFocus() && rows && select);
+        QCOMPARE(select->toolTip(),select->accessibleName());
+        QTest::keySequence(filter,closeKey);
+        QCOMPARE(tabs->count(),7);
+        QCOMPARE(rows->selectedItems().size(),1);
+        QTest::mouseClick(select,Qt::LeftButton);
+        QCOMPARE(rows->selectedItems().size(),7);
+        QCOMPARE(select->toolTip(),select->accessibleName());
+        QTest::keyClick(filter,Qt::Key_Escape);
+    }
+
+    void pageThroughOpenTabs()
+    {
+        openMany(25);
+        all->click();
+        auto *filter=window->findChild<QLineEdit *>("tabSearch");
+        auto *rows=window->findChild<QListWidget *>("openTabs");
+        QTRY_VERIFY(filter && filter->hasFocus() && rows);
+        QTest::keyClick(filter,Qt::Key_PageDown);
+        QCOMPARE(rows->currentRow(),24);
+        QTest::keyClick(filter,Qt::Key_PageUp,Qt::ShiftModifier);
+        const int first=rows->currentRow();
+        QVERIFY(first<23 && first>0);
+        QCOMPARE(rows->selectedItems().size(),25-first);
+        QVERIFY(rows->visualItemRect(rows->currentItem()).intersects(rows->viewport()->rect()));
+        QTest::keyClick(filter,Qt::Key_PageUp);
+        QVERIFY(rows->currentRow()<first);
+        QCOMPARE(rows->selectedItems().size(),1);
+        const auto title=rows->currentItem()->text();
+        QTest::keyClick(filter,Qt::Key_Return);
+        QCOMPARE(editor->source(),title);
+        QTRY_VERIFY(editor->hasFocus());
     }
 
     void batchCancelLeavesAllTabsIntact()

@@ -198,7 +198,59 @@ private slots:
             return count>120;
         };
         QTRY_VERIFY(visibleCover());
+        // Changing the picture in place must invalidate the cached image,
+        // even though neither the note timestamp nor its thumbnail path moved.
+        QImage replacement(137,83,QImage::Format_RGB32);
+        const QColor green(24,231,46);
+        replacement.fill(green);
+        QVERIFY(replacement.save(path));
+        action("refresh")->trigger();
+        const auto showsReplacement=[&] {
+            const auto index=entry("插图.md");
+            if (!index.isValid()) return false;
+            view->scrollTo(index);
+            const auto box=view->visualRect(index);
+            const QPoint sample(box.center().x(),box.top()+32);
+            if (!view->viewport()->rect().contains(sample)) return false;
+            const auto pixel=view->viewport()->grab(QRect(sample,QSize(3,3))).toImage().pixelColor(1,1);
+            return pixel.green()>200 && pixel.red()<60 && pixel.blue()<80;
+        };
+        QTRY_VERIFY(showsReplacement());
     }
+
+    void coversOutsideCurrentDirectory()
+    {
+        const auto image=root.filePath("资料/渡口.png");
+        QVERIFY(samples::riverMorning().save(image));
+        write("采访/原稿.md","![船](../资料/渡口.png)");
+        write("采访/其他.md","![隐藏](../.private.png)\n![延迟加载](../node_modules/包/其他.png)");
+        QVERIFY(QFile::copy(image,root.filePath(".private.png")));
+        QVERIFY(QFile::copy(image,root.filePath("node_modules/包/其他.png")));
+        const auto listing=listFolder(scanFolder(root.path(),false),root.filePath("采访"),false,{});
+        QCOMPARE(listing.items.size(),3);
+        for (const auto &file:listing.items) {
+            if (file.name=="原稿.md") QCOMPARE(file.thumbnail,image);
+            else QVERIFY(file.thumbnail.isEmpty());
+        }
+    }
+
+#ifdef Q_OS_UNIX
+    void coversThroughWorkspaceLink()
+    {
+        const QDir link(sandbox.filePath("link-"+QString::number(sequence)));
+        QVERIFY(QFile::link(root.path(),link.path()));
+        QVERIFY(samples::riverMorning().save(root.filePath("资料/渡口.png")));
+        write("采访/原稿.md","![船](../资料/渡口.png)");
+        const auto listing=listFolder(scanFolder(link.path(),false),link.filePath("采访"),false,{});
+        bool found=false;
+        for (const auto &file:listing.items) {
+            if (file.name!="原稿.md") continue;
+            QCOMPARE(file.thumbnail,link.filePath("资料/渡口.png"));
+            found=true;
+        }
+        QVERIFY(found);
+    }
+#endif
 
     void responsiveGrid()
     {
@@ -319,6 +371,42 @@ private slots:
         button("folderLayout")->click();
         QTRY_VERIFY(view->viewport()->rect().contains(view->visualRect(selected).center()));
         QCOMPARE(view->currentIndex(),selected);
+    }
+
+    void restoreAfterFilteringAndReflow()
+    {
+        for (int i=0;i<72;++i) write(QString("笔记 %1.md").arg(i),"一份手记");
+        openOverview();
+        QTRY_COMPARE(view->model()->rowCount(),80);
+        view->verticalScrollBar()->setValue(view->gridSize().height()*4+12);
+        const auto hit=view->indexAt(QPoint(view->gridSize().width()/2,view->gridSize().height()/2));
+        QVERIFY(hit.isValid() && hit.row()>0);
+        view->setCurrentIndex(hit);
+        const auto name=hit.data().toString(),path=view->currentPath();
+        const auto scroll=view->verticalScrollBar()->value();
+        QVERIFY(!path.isEmpty() && scroll>0);
+
+        panel->find();
+        auto *filter=window->findChild<QLineEdit *>("folderFilter");
+        QTRY_VERIFY(filter->hasFocus());
+        filter->setText("索引.md");
+        QCOMPARE(view->model()->rowCount(),1);
+        QCOMPARE(view->currentPath(),root.filePath("索引.md"));
+        filter->setText("没有这个文件");
+        QCOMPARE(view->model()->rowCount(),0);
+        QTest::keyClick(filter,Qt::Key_Escape);
+        QTRY_COMPARE(view->currentPath(),path);
+        QCOMPARE(view->verticalScrollBar()->value(),scroll);
+
+        window->resize(testSize({690,670}));
+        const auto visible=[&] {
+            return view->viewport()->rect().contains(view->visualRect(entry(name)).center());
+        };
+        QTRY_VERIFY(visible());
+        for (int i=0;i<10;++i) QVERIFY(root.mkdir(QString("新目录 %1").arg(i)));
+        QTRY_COMPARE(view->model()->rowCount(),90);
+        QTRY_VERIFY(visible());
+        QCOMPARE(view->currentPath(),path);
     }
 
     void folderControlsFit()
@@ -672,6 +760,43 @@ private slots:
         action("browse")->trigger();
         QTRY_VERIFY(!watching("索引.md"));
         QCOMPARE(tabs->count(),1);
+    }
+
+    void editingDoesNotInterruptClicks()
+    {
+        openOverview();
+        QTRY_COMPARE(entry("索引.md").data(Qt::AccessibleDescriptionRole).toString(),"清晨的街道");
+        const QPersistentModelIndex note=entry("索引.md");
+        view->scrollTo(note);
+        const auto point=view->visualRect(note).center();
+        QSignalSpy opened(view,&FolderView::openRequested);
+        QTest::mousePress(view->viewport(),Qt::LeftButton,{},point);
+        write("索引.md","# 正在更新\n\n内容已经变化。");
+        action("refresh")->trigger();
+        QTRY_COMPARE(entry("索引.md").data(Qt::AccessibleDescriptionRole).toString(),"正在更新");
+        QVERIFY(note.isValid());
+        QTest::mouseRelease(view->viewport(),Qt::LeftButton,{},point);
+        QCOMPARE(opened.count(),1);
+        QCOMPARE(opened.constFirst().at(0).toString(),root.filePath("索引.md"));
+    }
+
+    void externalChangesOutsideVisibleCards()
+    {
+        openOverview();
+        action("browse")->trigger();
+        QTRY_VERIFY(!panel->isVisible());
+        auto *index=window->findChild<WorkspaceIndex *>();
+        QVERIFY(index);
+        const auto heading=[&] {
+            for (const auto &file:index->library().files)
+                if (file.relative=="采访/老街/雨天.md") return file.title;
+            return QString{};
+        };
+        QTRY_COMPARE(heading(),"下了一场雨");
+        write("采访/老街/雨天.md","# 雨停了\n\n[[索引]]");
+        QTRY_COMPARE(heading(),"雨停了");
+        QCOMPARE(tabs->count(),1);
+        QVERIFY(!panel->isVisible());
     }
 
     void renameBranch()

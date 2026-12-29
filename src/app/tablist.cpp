@@ -25,7 +25,7 @@
 namespace inkk {
 namespace {
 
-enum TabRole { Identity=Qt::UserRole, Directory, Dirty, Current };
+enum TabRole { Identity=Qt::UserRole, Directory, Dirty, Current, Duplicate };
 
 QRect closeRect(const QRect &row)
 {
@@ -34,12 +34,18 @@ QRect closeRect(const QRect &row)
 
 class TabRow final : public QStyledItemDelegate
 {
+    const QPalette colors;
+    const QIcon checkIcon,closeIcon;
+    QWidget *const viewport;
+
 public:
-    explicit TabRow(QObject *parent) : QStyledItemDelegate(parent) {}
+    TabRow(QListWidget *parent,const QPalette &palette)
+        : QStyledItemDelegate(parent), colors(palette),
+          checkIcon(icon(Glyph::Check,colors.link().color(),15)),
+          closeIcon(icon(Glyph::Close,colors.mid().color(),14)), viewport(parent->viewport()) {}
 
     void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index) const override
     {
-        const auto colors=option.widget->window()->property("menuPalette").value<QPalette>();
         const bool active=index.data(Current).toBool();
         const bool selected=option.state.testFlag(QStyle::State_Selected);
         const bool hover=option.state.testFlag(QStyle::State_MouseOver);
@@ -52,7 +58,7 @@ public:
             p->drawRoundedRect(bounds,5,5);
         }
         const auto mark=colors.link().color();
-        if (active) icon(Glyph::Check,mark,15).paint(p,7,bounds.center().y()-7,15,15);
+        if (active) checkIcon.paint(p,7,bounds.center().y()-7,15,15);
         const auto target=closeRect(option.rect);
         if (!index.data(Identity).isValid()) {
             p->setPen(colors.mid().color());
@@ -64,12 +70,12 @@ public:
             p->setBrush(mark);
             p->drawEllipse(QRectF(target).center(),3.5,3.5);
         } else {
-            const auto pos=option.widget->mapFromGlobal(QCursor::pos());
+            const auto pos=viewport->mapFromGlobal(QCursor::pos());
             if (hover && target.contains(pos)) {
                 p->setBrush(colors.midlight());
                 p->drawRoundedRect(target,4,4);
             }
-            icon(Glyph::Close,colors.mid().color(),14).paint(p,target.adjusted(5,5,-5,-5));
+            closeIcon.paint(p,target.adjusted(5,5,-5,-5));
         }
         auto label=bounds.adjusted(28,0,-36,0);
         const auto path=index.data(Directory).toString();
@@ -84,7 +90,10 @@ public:
             font.setPixelSize(qMax(11,font.pixelSize()-2));
             p->setFont(font);
             p->setPen(colors.mid().color());
-            p->drawText(label,Qt::AlignLeft|Qt::AlignVCenter,p->fontMetrics().elidedText(path,Qt::ElideLeft,label.width()));
+            // tabFolders keeps only the shortest unique suffix. Its first
+            // folder is the one that distinguishes multiple copies.
+            const auto mode=index.data(Duplicate).toBool() ? Qt::ElideRight : Qt::ElideMiddle;
+            p->drawText(label,Qt::AlignLeft|Qt::AlignVCenter,p->fontMetrics().elidedText(path,mode,label.width()));
         }
         p->restore();
     }
@@ -98,13 +107,26 @@ public:
     bool selecting=false;
     int rangeAnchor=-1;
 
+    void toggleAll()
+    {
+        if (!count() || !item(0)->data(Identity).isValid()) return;
+        const int row=qMax(currentRow(),0);
+        selecting=!(selecting && selectedItems().size()==count());
+        rangeAnchor=-1;
+        if (selecting) selectAll();
+        else setCurrentRow(row,QItemSelectionModel::ClearAndSelect);
+    }
+
     void navigate(int step,bool extend)
     {
         if (!count() || !item(0)->data(Identity).isValid()) return;
         selecting=extend;
         if (!extend) {
             rangeAnchor=-1;
-            setCurrentRow((currentRow()+step+count())%count(),QItemSelectionModel::ClearAndSelect);
+            const int next=qAbs(step)==1 ? (currentRow()+step+count())%count()
+                                         : qBound(0,currentRow()+step,count()-1);
+            setCurrentRow(next,QItemSelectionModel::ClearAndSelect);
+            scrollToItem(currentItem());
             return;
         }
         if (rangeAnchor<0) rangeAnchor=qMax(0,currentRow());
@@ -145,6 +167,7 @@ protected:
         if (index.isValid() && (event->button()==Qt::MiddleButton ||
             (event->button()==Qt::LeftButton && closeRect(visualRect(index)).contains(event->pos())))) {
             pressed=index;
+            pressedButton=event->button();
             selecting=false;
             setCurrentRow(index.row(),QItemSelectionModel::ClearAndSelect);
             event->accept();
@@ -162,7 +185,8 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override
     {
         if (!pressed.isValid()) return QListWidget::mouseReleaseEvent(event);
-        const bool match=pressed==indexAt(event->pos()) && (event->button()==Qt::MiddleButton ||
+        const bool match=event->button()==pressedButton && pressed==indexAt(event->pos()) &&
+            (event->button()==Qt::MiddleButton ||
             closeRect(visualRect(pressed)).contains(event->pos()));
         pressed=QPersistentModelIndex();
         event->accept();
@@ -173,6 +197,7 @@ protected:
 
 private:
     QPersistentModelIndex pressed;
+    Qt::MouseButton pressedButton=Qt::NoButton;
 };
 
 } // namespace
@@ -205,6 +230,8 @@ void MainWindow::showTabList()
     filter->setObjectName("tabSearch");
     filter->setPlaceholderText(tr("搜索已打开的文件"));
     filter->setAccessibleName(filter->placeholderText());
+    filter->setClearButtonEnabled(true);
+    filter->setMinimumWidth(48);
     filter->setFixedHeight(rowHeight);
     header->addWidget(filter,1);
     auto *count=new QLabel;
@@ -218,6 +245,19 @@ void MainWindow::showTabList()
     closeSelected->setFixedHeight(rowHeight-4);
     closeSelected->hide();
     header->addWidget(closeSelected);
+    const auto closeKey=action["close"]->shortcut();
+    const QKeySequence selectKey("Ctrl+Shift+A");
+    const bool canSelectByKey=selectKey.matches(closeKey)==QKeySequence::NoMatch;
+    const auto selectHint=tr("全选匹配的标签页");
+    const auto clearHint=tr("取消多选");
+    auto *select=toolButton(Glyph::Task,selectHint,16);
+    select->setObjectName("selectMatchingTabs");
+    select->setFixedSize(26,rowHeight-4);
+    select->setFocusPolicy(Qt::NoFocus);
+    header->addWidget(select);
+    const auto selectIcon=icon(Glyph::Task,style.colors.subtle,16);
+    const auto clearIcon=icon(Glyph::Task,style.colors.accent,16);
+    select->setIcon(selectIcon);
     column->addLayout(header);
     auto *line=new QFrame;
     line->setObjectName("tabMenuLine");
@@ -227,7 +267,7 @@ void MainWindow::showTabList()
     rows->trigger=trigger;
     rows->setObjectName("openTabs");
     rows->setAccessibleName(tr("所有标签页"));
-    rows->setItemDelegate(new TabRow(rows));
+    rows->setItemDelegate(new TabRow(rows,box->property("menuPalette").value<QPalette>()));
     rows->setMouseTracking(true);
     rows->viewport()->setCursor(Qt::PointingHandCursor);
     rows->setFocusPolicy(Qt::NoFocus);
@@ -236,13 +276,25 @@ void MainWindow::showTabList()
     rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     rows->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     column->addWidget(rows,1);
-    connect(rows,&QListWidget::itemSelectionChanged,box,[rows,count,closeSelected]{
+    auto updateSelection=[=] {
         const int size=rows->selectedItems().size();
         const bool group=rows->selecting && size>0;
         closeSelected->setVisible(group);
         count->setVisible(!group);
         if (group) closeSelected->setText(tr("关闭所选 (%1)").arg(size));
-    });
+        const bool all=group && size==rows->count();
+        select->setAccessibleName(all ? clearHint : selectHint);
+        const auto keys=canSelectByKey ? "\t"+selectKey.toString(QKeySequence::NativeText) : QString{};
+        select->setToolTip(select->accessibleName()+keys);
+        select->setIcon(all ? clearIcon : selectIcon);
+    };
+    connect(rows,&QListWidget::itemSelectionChanged,box,updateSelection);
+    auto toggle=[rows,updateSelection] {
+        rows->toggleAll();
+        updateSelection();
+    };
+    connect(select,&QToolButton::clicked,box,toggle);
+    if (canSelectByKey) new QShortcut(selectKey,box,toggle);
     // The command palette also works in distraction-free mode, where
     // the entire title bar and its normal popup anchor are hidden.
     const auto area=screen()->availableGeometry().adjusted(4,4,-4,-4);
@@ -256,9 +308,9 @@ void MainWindow::showTabList()
     const int capacity=qBound(1,(space-overhead)/rowHeight,9);
     const int x=qBound(area.left(),anchor.right()-width+1,area.right()-width+1);
 
-    auto populate=[this,box,rows,filter,count,rowHeight,anchor,down,width,overhead,capacity,x](int preferred=-1) {
+    auto populate=[this,box,rows,filter,count,select,rowHeight,anchor,down,width,overhead,capacity,x](int preferred=-1) {
         const auto key=filter->text().trimmed();
-        const auto pathKey=QDir::fromNativeSeparators(key);
+        const auto parts=QDir::fromNativeSeparators(key).split(' ',Qt::SkipEmptyParts);
         const int scroll=rows->verticalScrollBar()->value();
         rows->selecting=false;
         rows->rangeAnchor=-1;
@@ -267,20 +319,27 @@ void MainWindow::showTabList()
         const auto folders=tabFolders();
         for (const auto &note:std::as_const(notes)) {
             const auto name=note->title();
+            const auto contains=[&](const QString &part){return name.contains(part,Qt::CaseInsensitive);};
+            const bool nameOnly=std::all_of(parts.cbegin(),parts.cend(),contains);
+            if (!nameOnly && !std::all_of(parts.cbegin(),parts.cend(),[&](const QString &part) {
+                return contains(part) || note->path.contains(part,Qt::CaseInsensitive);
+            })) continue;
             const auto path=QDir::toNativeSeparators(note->path);
-            if (!name.contains(key,Qt::CaseInsensitive) && !note->path.contains(pathKey,Qt::CaseInsensitive)) continue;
             if (note==active) selected=rows->count();
             auto *item=new QListWidgetItem(name,rows);
             item->setData(Identity,note->draftId);
             item->setData(Current,note==active);
             item->setData(Dirty,note->dirty());
-            if (folders.contains(note->draftId)) item->setData(Directory,folders.value(note->draftId));
-            else if (!name.contains(key,Qt::CaseInsensitive)) item->setData(Directory,QDir::toNativeSeparators(note->directory()));
+            if (folders.contains(note->draftId)) {
+                item->setData(Directory,folders.value(note->draftId));
+                item->setData(Duplicate,true);
+            } else if (!nameOnly) item->setData(Directory,QDir::toNativeSeparators(note->directory()));
             item->setToolTip((path.isEmpty() ? name : path)+(note->dirty() ? "\n"+tr("未保存") : QString()));
             item->setData(Qt::AccessibleTextRole,item->toolTip());
             item->setSizeHint({0,rowHeight});
         }
         const int matches=rows->count();
+        select->setEnabled(matches>0);
         count->setText(key.isEmpty() ? QString::number(matches) : QString("%1 / %2").arg(matches).arg(notes.size()));
         if (!matches) {
             auto *empty=new QListWidgetItem(tr("没有匹配的标签页"),rows);
@@ -311,13 +370,19 @@ void MainWindow::showTabList()
         switchTab(index);
     };
     rows->closeCurrent=[this,box,filter,rows,populate] {
+        // Earlier removals shift the successor's row in the filtered list,
+        // including when the selection spans several nonadjacent ranges.
+        const int current=rows->currentRow();
+        int row=current;
         QSet<QString> selected;
-        for (const auto *item:rows->selectedItems()) selected.insert(item->data(Identity).toString());
+        for (const auto *item:rows->selectedItems()) {
+            selected.insert(item->data(Identity).toString());
+            if (rows->row(item)<current) --row;
+        }
         QList<NotePtr> targets;
         for (const auto &note:std::as_const(notes))
             if (selected.contains(note->draftId)) targets.append(note);
         if (targets.isEmpty()) return;
-        const int row=rows->currentRow();
         if (std::any_of(targets.cbegin(),targets.cend(),[](const NotePtr &note){return note->dirty();})) {
             // Release the popup's mouse grab before the save confirmation.
             box->reject();
@@ -332,13 +397,19 @@ void MainWindow::showTabList()
     connect(filter,&QLineEdit::textChanged,box,[populate]{ populate(); });
     connect(filter,&QLineEdit::returnPressed,box,choose);
     connect(rows,&QListWidget::itemClicked,box,[rows,choose]{ if (!rows->selecting) choose(); });
-    for (const auto key : {Qt::Key_Up,Qt::Key_Down}) {
-        const int step=key==Qt::Key_Up ? -1 : 1;
-        new QShortcut(QKeySequence(key),box,[rows,step]{ rows->navigate(step,false); });
-        new QShortcut(QKeySequence(Qt::ShiftModifier|key),box,[rows,step]{ rows->navigate(step,true); });
+    for (const auto key : {Qt::Key_Up,Qt::Key_Down,Qt::Key_PageUp,Qt::Key_PageDown}) {
+        const int distance=(key==Qt::Key_PageUp || key==Qt::Key_PageDown) ? capacity : 1;
+        const int step=(key==Qt::Key_Up || key==Qt::Key_PageUp) ? -distance : distance;
+        for (const bool extend:{false,true}) {
+            const QKeySequence sequence((extend ? Qt::ShiftModifier : Qt::NoModifier)|key);
+            if (sequence.matches(closeKey)!=QKeySequence::NoMatch) continue;
+            new QShortcut(sequence,box,[rows,step,extend,updateSelection]{
+                rows->navigate(step,extend);
+                updateSelection();
+            });
+        }
     }
-    if (!action["close"]->shortcut().isEmpty())
-        new QShortcut(action["close"]->shortcut(),box,rows->closeCurrent);
+    if (!closeKey.isEmpty()) new QShortcut(closeKey,box,rows->closeCurrent);
     connect(box,&QDialog::finished,trigger,[trigger]{trigger->setDown(false);});
     trigger->setDown(true);
     populate();

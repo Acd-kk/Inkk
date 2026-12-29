@@ -10,6 +10,7 @@
 #include <QLoggingCategory>
 #include <QPainter>
 #include <QSvgRenderer>
+#include <QThreadStorage>
 #include <QUrl>
 #include <QXmlStreamReader>
 #include <condition_variable>
@@ -211,10 +212,12 @@ Figure renderFigure(FigureType type, const QString &source, const QString &direc
     else {
         static const bool loaded = [] { initTypesetResources(); return true; }();
         Q_UNUSED(loaded);
-        thread_local std::unique_ptr<Script> scripts[2];
-        auto &script = scripts[int(diagram)];
-        if (!script) script=std::make_unique<Script>(diagram);
-        out=script->run(type,source,theme);
+        // QJSEngine must be destroyed while its Qt thread still exists.
+        // Native thread_local destructors can run after QThreadPool teardown.
+        static QThreadStorage<Script *> scripts[2];
+        auto &slot=scripts[int(diagram)];
+        if (!slot.hasLocalData()) slot.setLocalData(new Script(diagram));
+        out=slot.localData()->run(type,source,theme);
     }
     if (!out.error.isEmpty())
         return out;

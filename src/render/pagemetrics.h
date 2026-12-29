@@ -4,7 +4,9 @@
 #include "ui/theme.h"
 #include <QFontMetricsF>
 #include <QPainter>
+#include <QTextBlock>
 #include <QTextFormat>
+#include <QTextLayout>
 
 namespace inkk::page {
 
@@ -98,6 +100,16 @@ inline void drawTask(QPainter &p,const QRectF &box,bool done,const Theme &colors
         p.drawPolyline(QPolygonF{{-4,0},{-1,3},{4.5,-3}});
     }
     p.restore();
+}
+
+inline void drawTaskMarker(QPainter &p,const QTextBlock &block,const QRectF &bounds,const WritingStyle &style)
+{
+    if (!block.layout()->lineCount()) return;
+    const auto line=block.layout()->lineAt(0);
+    const auto format=block.blockFormat();
+    const qreal center=bounds.top()+line.y()+line.height()/2;
+    const auto box=taskBounds(bounds.left()+format.leftMargin(),center,style.size);
+    drawTask(p,box,format.boolProperty(taskChecked),style.colors);
 }
 
 inline void drawRule(QPainter &painter, const QRectF &row, const QColor &color)

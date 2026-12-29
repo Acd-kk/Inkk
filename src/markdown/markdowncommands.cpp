@@ -1,4 +1,5 @@
 #include "markdowncommands.h"
+#include "markup.h"
 
 #include <QKeyEvent>
 #include <QRegularExpression>
@@ -58,6 +59,62 @@ void toggleWrap(QTextCursor &cursor, const QString &mark, const QString &closing
         start += width;
     }
     selectRange(cursor, start, start + int(text.size()));
+}
+
+QString codeFence(const QString &text,int minimum)
+{
+    int ticks=0;
+    for (const auto ch:text) {
+        ticks=ch==QChar(96) ? ticks+1 : 0;
+        minimum=qMax(minimum,ticks+1);
+    }
+    return QString(minimum,QChar(96));
+}
+
+void replaceAndSelect(QTextCursor &cursor,const QString &text)
+{
+    const int start=cursor.selectionStart();
+    cursor.insertText(text);
+    selectRange(cursor,start,cursor.position());
+}
+
+void toggleCode(QTextCursor &cursor)
+{
+    const auto text=cursor.selectedText();
+    if (text.startsWith(QChar(96)) && text.endsWith(QChar(96))) {
+        const auto spans=inlineSpans(text);
+        if (spans.size()==1 && spans.first().mark==Mark::Code && spans.first().start==0 &&
+            spans.first().end==text.size()) {
+            const auto &code=spans.first();
+            replaceAndSelect(cursor,text.mid(code.innerStart,code.innerEnd-code.innerStart));
+            return;
+        }
+    }
+    // A delimiter touching a literal backtick becomes part of that run.
+    // Symmetric padding is removed by the inline code parser.
+    const auto fence=codeFence(text,1);
+    const bool pad=text.startsWith(QChar(96)) || text.endsWith(QChar(96)) ||
+                   (text.startsWith(' ') && text.endsWith(' ') && !text.trimmed().isEmpty());
+    if (pad) toggleWrap(cursor,fence+" "," "+fence);
+    else toggleWrap(cursor,fence);
+}
+
+void toggleCodeBlock(QTextCursor &cursor)
+{
+    const auto last=lastBlock(cursor);
+    selectRange(cursor,cursor.document()->findBlock(cursor.selectionStart()).position(),
+                last.position()+last.length()-1);
+    auto text=cursor.selectedText();
+    if (text.startsWith("```") || text.startsWith("~~~")) {
+        const auto doc=Manuscript::parse(text.replace(QChar::ParagraphSeparator,'\n'));
+        const auto &block=doc.blocks.first();
+        if (doc.blocks.size()==1 && block.kind==Kind::Code && block.closed) {
+            replaceAndSelect(cursor,doc.content(block));
+            return;
+        }
+    }
+    const auto fence=codeFence(text,3);
+    toggleWrap(cursor,fence+QChar::ParagraphSeparator,QChar::ParagraphSeparator+fence);
 }
 
 struct Prefix {
@@ -218,26 +275,19 @@ void applyCommand(QTextEdit *editor, Command command)
     case Command::Bold: toggleWrap(cursor, "**"); break;
     case Command::Italic: toggleWrap(cursor, "*"); break;
     case Command::Strike: toggleWrap(cursor, "~~"); break;
-    case Command::Code: toggleWrap(cursor, "`"); break;
+    case Command::Code: toggleCode(cursor); break;
     case Command::Link: {
         const int start = cursor.selectionStart();
         const auto text = cursor.selectedText();
         const QString url = "https://";
-        cursor.insertText("[" + text + "](" + url + ")");
+        cursor.insertText("[" + escapeLinkLabel(text) + "](" + url + ")");
         if (text.isEmpty())
             cursor.setPosition(start + 1);
         else
             selectRange(cursor, cursor.position() - 1 - int(url.size()), cursor.position() - 1);
         break;
     }
-    case Command::CodeBlock: {
-        const auto last = lastBlock(cursor);
-        selectRange(cursor, cursor.document()->findBlock(cursor.selectionStart()).position(),
-                    last.position() + last.length() - 1);
-        const QString fence = "```";
-        toggleWrap(cursor, fence + QChar::ParagraphSeparator, QChar::ParagraphSeparator + fence);
-        break;
-    }
+    case Command::CodeBlock: toggleCodeBlock(cursor); break;
     case Command::Rule:
         cursor.setPosition(cursor.selectionEnd());
         cursor.movePosition(QTextCursor::EndOfBlock);

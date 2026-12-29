@@ -15,6 +15,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QScrollBar>
+#include <QSignalSpy>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -167,6 +168,107 @@ private slots:
 #endif
     }
 
+    void shortReferencesAndNameCollisions()
+    {
+        const auto make=[&](QString path,QString text){return indexText(root+"/"+path,path,text);};
+        QList<Entry> files{
+            make("入口/开始.md","[[重复]] [[章节]] [[唯一.markdown#开头]] [[缺失]]"),
+            make("甲/章节.md","# 重复"),
+            make("乙/章节.md","# 重复"),
+            make("甲/唯一.markdown","# 开头"),
+            make("目录.md","# 入口"),
+            make("丙/报价 100% 完成.md","# 开头"),
+            make("甲/说明.md","# 唯一"),
+            make("附件/笔记.txt","正文")
+        };
+        const QString from=files.first().path;
+        for (int pass=0;pass<2;++pass) {
+            const NoteLinks links(files);
+            QCOMPARE(links.resolve(from,"章节"),-1);
+            QCOMPARE(links.resolve(from,"重复"),-1);
+            QCOMPARE(links.resolve(from,"章节.md"),-1);
+            QCOMPARE(links.resolve(from,"目录"),4);
+            QCOMPARE(links.resolve(from,"./目录"),-1);
+            QCOMPARE(links.resolve(from,"../甲/唯一"),3);
+            QCOMPARE(links.resolve(from,"唯一"),3);
+            QCOMPARE(links.resolve(from,"唯一.markdown#开头"),3);
+            QCOMPARE(links.resolve(from,"报价 100% 完成"),5);
+            QCOMPARE(links.resolve(from,"笔记.txt"),7);
+            QCOMPARE(links.resolve(from,"乙/章节.md"),pass==0 ? 2 : 1);
+            QCOMPARE(links.resolve(root+"/甲/导读.md","章节"),pass==0 ? 1 : 2);
+            QVERIFY(links.displayName(1)!=links.displayName(2));
+            for (int i=0;i<files.size();++i)
+                QCOMPARE(links.resolve(from,links.reference(from,i)),i);
+            const auto outgoing=links.connections(0).outgoing;
+            QCOMPARE(outgoing.size(),4);
+            QVERIFY(outgoing.at(0).ambiguous);
+            QVERIFY(outgoing.at(1).ambiguous);
+            QVERIFY(!outgoing.at(2).ambiguous);
+            QVERIFY(!outgoing.at(3).ambiguous);
+            QCOMPARE(outgoing.at(2).file,3);
+            QVERIFY(links.connections(1).incoming.isEmpty());
+            QVERIFY(links.connections(2).incoming.isEmpty());
+            files.swapItemsAt(1,2);
+        }
+    }
+
+    void graphUsesResolvedNotesAndLocalMatches()
+    {
+        const auto make=[&](QString path,QString text){return indexText(root+"/"+path,path,text);};
+        Library library{root,{
+            make("入口.md","# 导航\n[[甲/章节]] [[笔记.txt]]"),
+            make("笔记.txt","Some text"),
+            make("乙/章节.md","# 重复\n[[甲/章节]]"),
+            make("甲/章节.md","# 重复"),
+            make("其他.md","# 笔记.txt")
+        }};
+        const auto current=library.files.at(0).path;
+        const auto all=linksFor(library,current,{},false,false);
+        QCOMPARE(all.vertices.size(),4);
+        QCOMPARE(all.edges.size(),2);
+        QCOMPARE(all.vertices.first().degree,1);
+        QVERIFY(linksFor(library,current,"乙/",true,false).vertices.isEmpty());
+        const auto matching=linksFor(library,current,"重复",false,false);
+        QCOMPARE(matching.vertices.size(),3);
+        QCOMPARE(matching.vertices.at(0).matched,false);
+        QVERIFY(matching.vertices.at(1).matched && matching.vertices.at(2).matched);
+        QVERIFY(matching.vertices.at(1).label!=matching.vertices.at(2).label);
+    }
+
+    void graphKeyboardNavigation()
+    {
+        const auto make=[&](QString path,QString text){return indexText(root+"/"+path,path,text);};
+        Library library{root,{
+            make("入口.md","# 导航\n[[甲/章节]]"),
+            make("甲/章节.md","# 课堂笔记"),
+            make("乙/章节.md","# 课堂笔记")
+        }};
+        GraphPanel panel;
+        panel.resize(420,480);
+        panel.show();
+        panel.activateWindow();
+        auto *query=panel.findChild<QLineEdit *>("graphFilter");
+        auto *canvas=panel.findChild<QWidget *>("graphCanvas");
+        QVERIFY(query && canvas);
+        query->setFocus();
+        QTRY_VERIFY(query->hasFocus());
+        QSignalSpy opened(&panel,&GraphPanel::openRequested);
+        panel.display(library,library.files.first().path,themeFor(false));
+        query->setText("甲");
+        query->setText("乙/");
+        QTest::keyClick(query,Qt::Key_Return);
+        QTRY_COMPARE(opened.size(),1);
+        QCOMPARE(opened.first().at(0).toString(),library.files.at(2).path);
+        query->setText("课堂笔记");
+        QTest::keyClick(query,Qt::Key_Return);
+        QTRY_VERIFY(canvas->hasFocus());
+        QCOMPARE(opened.size(),1);
+        QTest::keyClick(canvas,Qt::Key_Right);
+        QTest::keyClick(canvas,Qt::Key_Return);
+        QCOMPARE(opened.size(),2);
+        QCOMPARE(opened.last().at(0).toString(),library.files.at(2).path);
+    }
+
     void typingContext()
     {
         const auto alias=wikiQuery("在 [[进程|进程管理]] 里",6);
@@ -233,6 +335,10 @@ private slots:
         QTRY_VERIFY(suggestions->isVisible());
         QCOMPARE(suggestions->count(),3);
         QVERIFY(editor->hasFocus());
+        QTest::keyClick(editor,Qt::Key_PageDown);
+        QCOMPARE(suggestions->currentRow(),2);
+        QTest::keyClick(editor,Qt::Key_PageUp);
+        QCOMPARE(suggestions->currentRow(),0);
         QTest::qWait(125);
         QVERIFY(suggestions->isVisible());
         picture("link-suggestions");
@@ -508,6 +614,36 @@ private slots:
         run("links");
         QTRY_VERIFY(references->isVisible() && references->count()>=4);
         picture("note-links-dark");
+    }
+
+    void jumpToRepeatedHeading()
+    {
+        window();
+        QString draft="# 笔记\n\n## 小结与讨论\n\n";
+        for (int i=0;i<24;++i) draft+=QString("### 阅读 %1\n\n").arg(i);
+        draft+="## 小结\n\n最后一段\n\n## 小结\n";
+        editor->load(draft);
+        editor->moveCursor(QTextCursor::Start);
+        bool paged=false,ranked=false,distinguished=false;
+        QTimer::singleShot(50,w.get(),[&]{
+            auto *dialog=w->findChild<Dialog *>("quickOutline");
+            if (!dialog) return;
+            auto *query=dialog->findChild<QLineEdit *>("headingSearch");
+            auto *rows=dialog->findChild<QListWidget *>("headingResults");
+            if (!query || !rows) {dialog->reject();return;}
+            QTest::keyClick(query,Qt::Key_PageDown);
+            paged=rows->currentRow()>1;
+            query->setText("小结");
+            ranked=rows->count()==3 && rows->item(0)->text().trimmed()=="小结" &&
+                    rows->item(1)->text().trimmed()=="小结";
+            if (!ranked) {dialog->reject();return;}
+            distinguished=rows->item(0)->toolTip()!=rows->item(1)->toolTip();
+            QTest::keyClick(query,Qt::Key_Down);
+            QTest::keyClick(query,Qt::Key_Return);
+        });
+        run("jumpHeading");
+        QVERIFY(paged && ranked && distinguished);
+        QCOMPARE(editor->textCursor().position(),draft.lastIndexOf("## 小结"));
     }
 
     void jumpAndCancel()

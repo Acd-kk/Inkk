@@ -91,7 +91,9 @@ ctest --test-dir build --output-on-failure
 
 ## 专项测试与界面样张
 
-运行 `ctest --test-dir build -R "^(tabs|source)$" --output-on-failure` 可复测连续关页、批量保存与取消、临时标签、恢复顺序、源码换行和行号选区。`inkk_gallery --tabs` 在当前目录的 `gallery` 下生成深浅主题、窄窗口和多选列表样张。
+运行 `ctest --test-dir build -R "^(tabs|source)$" --output-on-failure` 可复测连续关页、批量保存与取消、临时标签、恢复顺序、源码换行和行号选区。`inkk_gallery --tabs` 在当前目录的 `gallery` 下生成深浅主题、窄窗口和[多选列表](tabs-selected.png)样张。
+
+运行 `ctest --test-dir build -R "^(palette|find|interaction)$" --output-on-failure` 检查路径排序、行列定位、文稿统计、5 万条匹配、输入法组字、后台搜索取消、正则替换与窗口缩放。`inkk_gallery --search` 可生成[快速打开](quick.png)、命令、[正文搜索](workspace-search.png)和[文稿统计](statistics.png)样张。
 
 运行 `ctest --test-dir build -R "^browser" --output-on-failure` 可复测概览、目录历史、筛选、置顶、重命名和未保存文稿的保护。测试覆盖五种界面语言下筛选栏的宽度、键盘操作和卡片之间的空白。`inkk_gallery --library` 生成卡片、列表、窄窗、日夜主题和图文笔记的窗口样张。目录扫描与本地封面解码在后台执行，索引范围以外的文件仍可按名称浏览。
 
@@ -104,3 +106,5 @@ Windows 下可用 `ctest --test-dir build -R window_resize --output-on-failure` 
 同一环境变量下，运行 `layout_test.exe textCaret caretFollowsLayout` 可复查[浅色](caret.png)和[深色](caret-dark.png)中文光标。光标跟随文字大小并对齐到屏幕像素。运行 `notelinks_test.exe` 可验证笔记跳转、输入法事件、窄窗口补全和阅读视图预览，并生成对应界面样张。
 
 可选的 `inkk_gallery` 和 `inkk_bench` 目标用于生成原生窗口样张与复测长文输入。`inkk_gallery --reading` 可生成嵌套列表在写作、阅读、分栏、沉浸和窄窗口下的对照图及导出文件。加上 `--large` 可切换到 18 像素字号。`inkk_gallery --details` 可查看菜单、正文和手柄，`inkk_gallery --dialogs` 可查看各类确认框和表单。`--screen-menus` 和 `--screen-dialogs` 会短暂显示测试窗口，截取程序自身的菜单或对话框区域，检查浅色和深色窗口的四角。两个测试工具均不进入发行包。
+
+运行 `inkk_bench --open 325` 会使用临时配置，依次打开两份 Markdown、一份纯文本和另一份 Markdown，每份 3251 行，再来回切换八次标签页。输出分别记录打开或切换调用耗时，以及处理一轮窗口事件后的累计耗时。运行 `inkk_bench 5000 12` 则测量 50001 行文稿的首次排版和各类输入，每项重复 12 次。请在同一台机器、相同构建配置下对比，避免同时编译或跑测试。

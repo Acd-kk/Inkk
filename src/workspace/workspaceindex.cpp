@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QPromise>
 #include <QRegularExpression>
 #include <QtConcurrentRun>
 
@@ -68,7 +69,8 @@ int Library::resolve(const QString &from, const QString &reference) const
     return NoteLinks(files).resolve(from,reference);
 }
 
-Library scanFolder(const QString &folder, bool hidden, const Library &previous, const QSet<QString> &invalidated)
+static Library readWorkspace(const QString &folder,bool hidden,const Library &previous,
+                             const QSet<QString> &invalidated,const QPromise<Library> *task)
 {
     Library library{folder};
     const QDir root(folder);
@@ -124,6 +126,7 @@ Library scanFolder(const QString &folder, bool hidden, const Library &previous, 
     const auto flags = QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot | QDir::NoSymLinks |
         (hidden ? QDir::Hidden : QDir::Filters{});
     while (!pending.isEmpty()) {
+        if (task && task->isCanceled()) return {};
         if (++directories > 12000 || library.files.size() >= maxFiles) {
             library.limited = true;
             for (const auto &path : std::as_const(pending))
@@ -133,6 +136,7 @@ Library scanFolder(const QString &folder, bool hidden, const Library &previous, 
         const QDir dir(pending.takeLast());
         const auto items = dir.entryInfoList(flags, QDir::Name | QDir::IgnoreCase | QDir::DirsFirst);
         for (const auto &fi : items) {
+            if (task && task->isCanceled()) return {};
             const auto name = fi.fileName();
             if (fi.isSymLink() || fi.isJunction() || (!hidden && name.startsWith('.')))
                 continue;
@@ -172,6 +176,7 @@ Library scanFolder(const QString &folder, bool hidden, const Library &previous, 
         }
     }
     for (const auto &file : std::as_const(others)) {
+        if (task && task->isCanceled()) return {};
         if (library.files.size() >= maxFiles) { library.limited = true; break; }
         add(file);
     }
@@ -181,35 +186,78 @@ Library scanFolder(const QString &folder, bool hidden, const Library &previous, 
     return library;
 }
 
+Library scanFolder(const QString &folder,bool hidden,const Library &previous,const QSet<QString> &invalidated)
+{
+    return readWorkspace(folder,hidden,previous,invalidated,nullptr);
+}
+
 WorkspaceIndex::WorkspaceIndex(QObject *parent) : QObject(parent)
 {
     timer.setInterval(140);
     timer.setSingleShot(true);
     connect(&timer, &QTimer::timeout, this, &WorkspaceIndex::scan);
+    // Index a burst once it settles, but keep making progress while a build,
+    // sync client or log file is continuously modifying the workspace.
+    maxWait.setInterval(750);
+    maxWait.setSingleShot(true);
+    connect(&maxWait,&QTimer::timeout,this,&WorkspaceIndex::scan);
+}
+
+WorkspaceIndex::~WorkspaceIndex()
+{
+    if (scanning) scanning->cancel();
 }
 
 void WorkspaceIndex::open(const QString &path)
 {
-    ++revision;
+    if (scanning) {
+        scanning->cancel();
+        scanning=nullptr;
+    }
     dirty.clear();
-    busy = queued = force = false;
+    queued = force = false;
     folder = path.isEmpty() ? QString() : QDir(path).absolutePath();
     data = {folder};
+    publishedListing=++requestedListing;
     timer.stop();
+    maxWait.stop();
     emit changed();
     if (!folder.isEmpty()) scan();
 }
 
 void WorkspaceIndex::refresh()
 {
-    if (!folder.isEmpty()) timer.start();
+    ++requestedListing;
+    scheduleScan();
+}
+
+void WorkspaceIndex::scheduleScan()
+{
+    if (folder.isEmpty()) return;
+    timer.start();
+    if (!maxWait.isActive()) maxWait.start();
 }
 
 void WorkspaceIndex::fileChanged(const QString &path)
 {
     if (folder.isEmpty()) return;
-    dirty.insert(QDir::cleanPath(path));
-    refresh();
+    const auto clean=QDir::cleanPath(path);
+    const auto base=folder.endsWith('/') ? folder : folder+'/';
+    if (!clean.startsWith(base,pathCase)) return;
+    dirty.insert(clean);
+    // Indexed paths get a normal diff. For a save into a deferred subtree
+    // even a new filename is absent from that diff, so relist its contents.
+    if (!data.deferredFolders.isEmpty()) {
+        auto relative=clean.mid(base.size());
+        for (auto slash=relative.lastIndexOf('/');slash>=0;slash=relative.lastIndexOf('/')) {
+            relative.truncate(slash);
+            if (data.deferredFolders.contains(relative)) {
+                refresh();
+                return;
+            }
+        }
+    }
+    scheduleScan();
 }
 
 void WorkspaceIndex::rebuild()
@@ -228,20 +276,25 @@ void WorkspaceIndex::setShowHidden(bool next)
 
 void WorkspaceIndex::scan()
 {
-    if (busy) { queued = true; return; }
-    busy = true;
+    maxWait.stop();
+    timer.stop();
+    if (scanning) { queued = true; return; }
     queued = false;
-    const int request = ++revision;
-    auto *watch = new QFutureWatcher<Library>(this);
-    connect(watch, &QFutureWatcher<Library>::finished, this, [this, watch, request] {
+    auto *watch = scanning = new QFutureWatcher<Library>(this);
+    connect(watch, &QFutureWatcher<Library>::finished, this, [this, watch, listing=requestedListing] {
         watch->deleteLater();
-        if (request != revision) return;
-        busy = false;
+        if (watch!=scanning) return;
+        scanning = nullptr;
         data = watch->result();
+        publishedListing=listing;
         emit changed();
-        if (queued && !timer.isActive()) scan();
+        if (queued) scan();
     });
-    watch->setFuture(QtConcurrent::run(scanFolder, folder, showHidden, force ? Library{} : data, dirty));
+    watch->setFuture(QtConcurrent::run([root=folder,hidden=showHidden,previous=force ? Library{} : data,
+                                       changedFiles=dirty](QPromise<Library> &task) {
+        auto result=readWorkspace(root,hidden,previous,changedFiles,&task);
+        if (!task.isCanceled()) task.addResult(std::move(result));
+    }));
     dirty.clear();
     force=false;
 }

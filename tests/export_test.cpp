@@ -7,6 +7,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDomDocument>
 #include <QFile>
 #include <QPainter>
 #include <QPicture>
@@ -122,6 +123,73 @@ flowchart LR
         }
     }
 
+    void distinctFootnoteBookmarks()
+    {
+        const auto book=compose("#\n# Section\n\n正文[^C++]、[^C#]\n\n"
+                                "[^C++]: 第一条\n[^C#]: 第二条\n\n## fn-c\n\n"
+                                "| 备注 |\n| --- |\n| [^C#] |",{},style);
+        QCOMPARE(book.sections[1].id,QString("section"));
+        QCOMPARE(book.sections[5].id,QString("fn-c"));
+        QCOMPARE(book.sections[3].id,QString("fn-c-1"));
+        QCOMPARE(book.sections[4].id,QString("fn-c-2"));
+        const auto html=webPage(book,false);
+        QCOMPARE(html.count("id=\"fn-c\""),1);
+        QCOMPARE(html.count("href=\"#fn-c-1\""),1);
+        QCOMPARE(html.count("href=\"#fn-c-2\""),2);
+        QFile file(temporary.filePath("footnotes.docx"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(wordFile(book))>0);
+        file.close();
+        const auto xml=Archive(file.fileName()).part("word/document.xml");
+        QCOMPARE(xml.count("w:anchor=\"Inkk2\""),1);
+        QCOMPARE(xml.count("w:anchor=\"Inkk3\""),2);
+    }
+
+    void literalLineBreakInTable()
+    {
+        const auto book=compose("| 写法 | 说明 |\n| --- | --- |\n"
+                                "| `<br>`<BR />示例 | **上行<br/>下行** |",{},style);
+        const auto &row=book.sections.first().cells.last();
+        QCOMPARE(row[0].first().text,QString("<br>"));
+        QVERIFY(row[0].first().has(Mark::Code));
+        QCOMPARE(row[0].last().text,QString("\n示例"));
+        QCOMPARE(row[1].first().text,QString("上行\n下行"));
+        const auto html=webPage(book,false);
+        QVERIFY(html.contains("<code>&lt;br&gt;</code><br>示例"));
+        QVERIFY(html.contains("<strong>上行<br>下行</strong>"));
+    }
+
+    void wordUsesMeasuredTableAndImageDescriptions()
+    {
+        QImage image(24,24,QImage::Format_RGB32);
+        image.fill(Qt::gray);
+        QVERIFY(image.save(temporary.filePath("示例 1.png")));
+        const auto book=compose("| 项 | 较长的内容需要更宽的列标题 |\n| --- | --- |\n"
+                                "| 1 | ![说明 A & B](示例%201.png) |\n\n"
+                                "![同图不同说明](示例%201.png)",temporary.path(),style);
+        QCOMPARE(book.assets.size(),1);
+        QVERIFY(book.assets.first().figure.valid());
+        QFile file(temporary.filePath("columns.docx"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(wordFile(book))>0);
+        file.close();
+        QDomDocument doc;
+        QVERIFY(doc.setContent(Archive(file.fileName()).part("word/document.xml")));
+        const auto columns=doc.elementsByTagName("w:gridCol");
+        const auto cells=doc.elementsByTagName("w:tcW");
+        QCOMPARE(columns.count(),2);
+        QCOMPARE(cells.count(),4);
+        const auto width=[&](int column) {return columns.at(column).toElement().attribute("w:w").toInt();};
+        QVERIFY(width(0)>0 && width(0)<width(1));
+        QCOMPARE(width(0)+width(1),11906-2*1320);
+        for (int i=0;i<cells.count();++i)
+            QCOMPARE(cells.at(i).toElement().attribute("w:w").toInt(),width(i%2));
+        const auto descriptions=doc.elementsByTagName("wp:docPr");
+        QCOMPARE(descriptions.count(),2);
+        QCOMPARE(descriptions.at(0).toElement().attribute("descr"),QString("说明 A & B"));
+        QCOMPARE(descriptions.at(1).toElement().attribute("descr"),QString("同图不同说明"));
+    }
+
     void formulasInTables()
     {
         const auto source=Manuscript::parse(samples::conversions);
@@ -220,6 +288,12 @@ flowchart LR
         auto math = officeMath(fig.mathml,true);
         QVERIFY2(math.contains("<m:f>") && math.contains("<m:rad>") && math.contains("<m:sSup>"),qPrintable(fig.mathml));
         QVERIFY(officeMath("<math><unknown>1</unknown></math>",true).isEmpty());
+        const auto fraction=[](QString thickness) {
+            return officeMath(QString("<math><mfrac linethickness=\"%1\"><mi>a</mi><mi>b</mi>"
+                                      "</mfrac></math>").arg(thickness),false);
+        };
+        QVERIFY(fraction("0.5pt").contains("m:val=\"bar\""));
+        QVERIFY(fraction("0.00em").contains("m:val=\"noBar\""));
     }
 
     void diagramIsPaintedOnlyOnItsPage()

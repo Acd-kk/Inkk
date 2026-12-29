@@ -6,6 +6,8 @@
 #include <QSet>
 #include <QTimer>
 
+template<class T> class QFutureWatcher;
+
 namespace inkk {
 
 struct FileStamp {
@@ -52,6 +54,7 @@ class WorkspaceIndex final : public QObject
     Q_OBJECT
 public:
     explicit WorkspaceIndex(QObject *parent);
+    ~WorkspaceIndex() override;
     void open(const QString &folder);
     void refresh();
     void fileChanged(const QString &path);
@@ -59,16 +62,19 @@ public:
     void setShowHidden(bool show);
     QString path() const { return folder; }
     const Library &library() const { return data; }
+    quint64 directoryRevision() const { return publishedListing; }
 signals:
     void changed();
 private:
+    void scheduleScan();
     void scan();
     QString folder;
-    QTimer timer;
+    QTimer timer, maxWait;
     Library data;
-    int revision = 0;
+    QFutureWatcher<Library> *scanning = nullptr;
+    quint64 requestedListing = 0, publishedListing = 0;
     bool showHidden = false;
-    bool busy = false, queued = false, force = false;
+    bool queued = false, force = false;
     QSet<QString> dirty;
 };
 

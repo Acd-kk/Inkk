@@ -2,7 +2,6 @@
 #include "appearance.h"
 #include "workspacebrowser.h"
 
-#include <QCollator>
 #include <QCache>
 #include <QDateTime>
 #include <QDir>
@@ -43,36 +42,47 @@ public:
         }
     }
 
+    QModelIndex indexOfPath(const QString &path) const
+    {
+        if (!path.isEmpty())
+            for (int i=0;i<rows.size();++i)
+                if (entries.at(rows.at(i)).path==path) return index(i);
+        return {};
+    }
     void replace(QList<FolderItem> data)
     {
-        beginResetModel();
+        if (entries==data) return;
+        // An in-place save changes a card's text, not its identity. Preserve
+        // persistent indexes (including the item under a pressed mouse).
+        const bool same=std::equal(entries.cbegin(),entries.cend(),data.cbegin(),data.cend(),
+            [](const auto &a,const auto &b) { return a.path==b.path && a.folder==b.folder; });
+        if (!same) beginResetModel();
         entries=std::move(data);
         order.clear();
-        rows.clear();
-        endResetModel();
+        if (!same) {
+            rows.clear();
+            endResetModel();
+        } else if (!rows.isEmpty()) {
+            emit dataChanged(index(0),index(rows.size()-1));
+        }
     }
-    FolderView::Counts apply(const QString &query,bool recent,FolderView::Scope scope)
+    FolderView::Counts apply(const QString &query,bool recent,FolderView::Scope scope,bool &changed)
     {
-        // Filtering is incremental. Only collate again for a new listing or
-        // when the user actually changes the sort order.
+        // Entries already arrive in natural name order from the worker.
         if (order.size()!=entries.size() || recent!=byTime) {
             byTime=recent;
             order.resize(entries.size());
             std::iota(order.begin(),order.end(),0);
-            QCollator collator;
-            collator.setCaseSensitivity(Qt::CaseInsensitive);
-            collator.setNumericMode(true);
-            std::stable_sort(order.begin(),order.end(),[&](int left,int right) {
+            if (recent) std::stable_sort(order.begin(),order.end(),[&](int left,int right) {
                 const auto &a=entries.at(left);
                 const auto &b=entries.at(right);
                 if (a.pinned!=b.pinned) return a.pinned;
                 if (a.folder!=b.folder) return a.folder;
-                if (recent && a.modified!=b.modified) return a.modified>b.modified;
-                return collator.compare(a.name,b.name)<0;
+                return a.modified>b.modified;
             });
         }
-        beginResetModel();
-        rows.clear();
+        QList<int> filtered;
+        filtered.reserve(order.size());
         FolderView::Counts counts{};
         const auto term=query.trimmed();
         for (int i:std::as_const(order)) {
@@ -84,9 +94,14 @@ public:
             ++counts[FolderView::All];
             ++counts[kind];
             if (file.pinned) ++counts[FolderView::PinnedOnly];
-            if (scope==FolderView::All || scope==kind || (scope==FolderView::PinnedOnly && file.pinned)) rows.append(i);
+            if (scope==FolderView::All || scope==kind || (scope==FolderView::PinnedOnly && file.pinned)) filtered.append(i);
         }
-        endResetModel();
+        changed=rows!=filtered;
+        if (changed) {
+            beginResetModel();
+            rows=std::move(filtered);
+            endResetModel();
+        }
         return counts;
     }
 private:
@@ -160,18 +175,40 @@ void sheet(QPainter &p,const QRectF &r,const QColor &fill,const QColor &edge,dou
     p.drawRoundedRect(r,radius,radius);
 }
 
-QImage readCover(const QString &path)
+struct CoverStamp {
+    qint64 size;
+    QDateTime modified,changed,created;
+    bool operator==(const CoverStamp &) const = default;
+};
+
+struct Cover {
+    QImage image;
+    CoverStamp stamp{};
+    quint64 generation=0;
+};
+
+Cover readCover(const QString &path,const Cover &previous,quint64 generation)
 {
     const QFileInfo file(path);
-    if (!file.isFile() || file.isSymLink() || file.size()>16*1024*1024) return {};
+    Cover result;
+    result.generation=generation;
+    if (!file.isFile() || file.isSymLink() || file.size()>16*1024*1024) return result;
+    // A listing can change because an unrelated document was saved. Check
+    // the picture itself on the worker before paying for another decode.
+    result.stamp={file.size(),file.lastModified(),file.metadataChangeTime(),file.birthTime()};
+    if (previous.generation && previous.stamp==result.stamp) {
+        result.image=previous.image;
+        return result;
+    }
     QImageReader reader(path,file.suffix().toLower().toLatin1());
     reader.setAutoDetectImageFormat(false);
     reader.setAutoTransform(true);
     const auto size=reader.size();
-    if (size.isEmpty() || qint64(size.width())*size.height()>24000000) return {};
+    if (size.isEmpty() || qint64(size.width())*size.height()>24000000) return result;
     if (size.width()>520 || size.height()>360)
         reader.setScaledSize(size.scaled(520,360,Qt::KeepAspectRatio));
-    return reader.read();
+    result.image=reader.read();
+    return result;
 }
 
 void picture(QPainter &p,const QImage &cover,const QRect &r,int radius=5)
@@ -201,10 +238,13 @@ public:
         // evicts a still-visible cover and immediately schedules another read.
         covers.setMaxCost(qMax(48,count));
     }
-    void reset()
+    void reset(bool leaving)
     {
         ++generation;
-        covers.clear();
+        if (leaving) {
+            directoryGeneration=generation;
+            covers.clear();
+        }
     }
     QSize sizeHint(const QStyleOptionViewItem &,const QModelIndex &) const override
     {
@@ -265,23 +305,31 @@ public:
 
 private:
     // Only visible cells request pixels. Bound concurrent decodes and cache
-    // both successful and failed reads until the next directory refresh.
+    // both successful and failed reads. Keep the previous frame visible
+    // while refreshing the same directory.
     QImage cover(const QString &path) const
     {
         if (path.isEmpty()) return {};
-        if (auto *image=covers.object(path)) return *image;
-        if (pending.size()>=2 || pending.contains(path)) return {};
+        const auto *cached=covers.object(path);
+        const auto previous=cached ? cached->image : QImage{};
+        if ((cached && cached->generation==generation) || pending.size()>=2 || pending.contains(path))
+            return previous;
         pending.insert(path);
         auto *view=static_cast<QListView *>(parent());
-        auto *watch=new QFutureWatcher<QImage>(view);
-        connect(watch,&QFutureWatcher<QImage>::finished,this,[this,watch,view,path,request=generation] {
+        auto *watch=new QFutureWatcher<Cover>(view);
+        connect(watch,&QFutureWatcher<Cover>::finished,this,[this,watch,view,path] {
             watch->deleteLater();
             pending.remove(path);
-            if (generation==request) covers.insert(path,new QImage(watch->result()));
+            // A busy directory may refresh faster than an image decodes.
+            // Keep that frame and revalidate it on the next paint, unless
+            // the user has navigated away in the meantime.
+            auto result=watch->result();
+            if (result.generation>=directoryGeneration)
+                covers.insert(path,new Cover(std::move(result)));
             view->viewport()->update();
         });
-        watch->setFuture(QtConcurrent::run(readCover,path));
-        return {};
+        watch->setFuture(QtConcurrent::run(readCover,path,cached ? *cached : Cover{},generation));
+        return previous;
     }
 
     void folder(QPainter &p,const QRect &r,const FolderItem &file,const QFont &font,
@@ -406,9 +454,9 @@ private:
     FolderView::IconProvider fileIcon;
     mutable QColor pinColor;
     mutable QIcon pinIcon;
-    mutable QCache<QString,QImage> covers{64};
+    mutable QCache<QString,Cover> covers{64};
     mutable QSet<QString> pending;
-    int generation=0;
+    quint64 generation=0,directoryGeneration=0;
 };
 } // namespace
 
@@ -442,7 +490,7 @@ void FolderView::layoutCells()
     // Reserve the scrollbar lane even when the last row fits. Otherwise a
     // layout pass can remove an entire column as the scrollbar appears.
     const int room=qMax(1,viewport()->width()-2);
-    const int columns=compact ? 1 : qMax(1,room/(160+px*3));
+    columns=compact ? 1 : qMax(1,room/(160+px*3));
     const int w=room/columns;
     const int h=compact ? px+32 : qBound(132+px*4,qRound(w*.83)+12,184+px*4);
     if (!compact)
@@ -452,8 +500,16 @@ void FolderView::layoutCells()
 
 void FolderView::resizeEvent(QResizeEvent *event)
 {
+    const int oldHeight=qMax(1,gridSize().height()),oldColumns=columns;
+    const int scroll=verticalScrollBar()->value();
     QListView::resizeEvent(event);
     layoutCells();
+    if (scroll>0 && (oldColumns!=columns || oldHeight!=gridSize().height())) {
+        const int anchor=scroll/oldHeight*oldColumns;
+        const int height=gridSize().height();
+        doItemsLayout();
+        verticalScrollBar()->setValue(anchor/columns*height+qMin(scroll%oldHeight,height-1));
+    }
 }
 
 void FolderView::changeEvent(QEvent *event)
@@ -468,7 +524,6 @@ void FolderView::setCompact(bool on)
     // Qt can give focus to row zero without selecting it. Use the item being
     // read, even if the last keyboard selection has long since scrolled away.
     const auto cell=gridSize();
-    const int columns=qMax(1,viewport()->width()/qMax(1,cell.width()));
     const int row=(verticalScrollBar()->value()+cell.height()/2)/qMax(1,cell.height());
     const bool selected=selectionModel()->isSelected(currentIndex()) &&
                         viewport()->rect().intersects(visualRect(currentIndex()));
@@ -483,14 +538,16 @@ void FolderView::setCompact(bool on)
 
 void FolderView::display(QList<FolderItem> files)
 {
-    static_cast<FolderDelegate *>(itemDelegate())->reset();
+    static_cast<FolderDelegate *>(itemDelegate())->reset(files.isEmpty());
     entries->replace(std::move(files));
+    viewport()->update();
 }
 
 FolderView::Counts FolderView::filter(const QString &text,bool byTime,Scope scope)
 {
-    const auto counts=entries->apply(text,byTime,scope);
-    doItemsLayout();
+    bool changed=false;
+    const auto counts=entries->apply(text,byTime,scope,changed);
+    if (changed) doItemsLayout();
     return counts;
 }
 
@@ -504,7 +561,6 @@ QSet<QString> FolderView::visibleSources() const
     QSet<QString> files;
     const auto cell=gridSize();
     if (!isVisible() || cell.isEmpty()) return files;
-    const int columns=compact ? 1 : qMax(1,viewport()->width()/cell.width());
     const int first=verticalScrollBar()->value()/cell.height()*columns;
     const int end=qMin(entries->rowCount(),first+columns*(viewport()->height()/cell.height()+2));
     for (int row=first;row<end;++row) {
@@ -515,13 +571,31 @@ QSet<QString> FolderView::visibleSources() const
     return files;
 }
 
-void FolderView::restore(const QString &path,int scroll)
+FolderView::Position FolderView::position() const
 {
-    if (!path.isEmpty()) {
-        const auto indexes=entries->match(entries->index(0),Path,path,1,Qt::MatchFixedString|Qt::MatchCaseSensitive);
-        if (!indexes.isEmpty()) setCurrentIndex(indexes.constFirst());
+    Position result;
+    result.selected=currentPath();
+    result.scroll=verticalScrollBar()->value();
+    if (result.scroll>0) {
+        const int height=qMax(1,gridSize().height());
+        result.top=entries->index(result.scroll/height*columns).data(Path).toString();
+        result.offset=result.scroll%height;
     }
-    verticalScrollBar()->setValue(scroll);
+    return result;
+}
+
+void FolderView::restore(const Position &where)
+{
+    if (where.selected!=currentPath()) {
+        const auto selected=entries->indexOfPath(where.selected);
+        if (selected.isValid()) setCurrentIndex(selected);
+        else clearSelection();
+    }
+    // Pixel positions drift when cards are inserted, deleted, or reflowed.
+    const auto anchor=entries->indexOfPath(where.top);
+    const int height=qMax(1,gridSize().height());
+    verticalScrollBar()->setValue(anchor.isValid()
+        ? anchor.row()/columns*height+qMin(where.offset,height-1) : where.scroll);
 }
 
 void FolderView::open(const QModelIndex &index)

@@ -32,13 +32,25 @@ bool tableStart(const QString &line, const QString &next)
     if (!line.contains('|') || !next.contains('|') || !next.contains('-'))
         return false;
     const auto separators = splitRow(next);
-    if (separators.isEmpty() || separators.size() > 100 || separators.size() != splitRow(line).size())
+    if (separators.isEmpty() || separators.size()>TableData::maxColumns || separators.size()!=splitRow(line).size())
         return false;
     static const QRegularExpression delimiter("^:?-+:?$");
     for (const auto &piece : separators)
         if (!delimiter.match(piece).hasMatch())
             return false;
     return true;
+}
+
+bool tableRow(QStringView text)
+{
+    const auto row=text.trimmed();
+    if (!row.contains('|')) return false;
+    // Do not absorb a following paragraph whose only pipes are inside
+    // inline code, a wiki alias, a formula or an escaped sequence.
+    if (row.startsWith('|') && row.count('|')<=TableData::maxColumns) return true;
+    const auto cells=tableCellRanges(row);
+    return cells.size()<=TableData::maxColumns &&
+           (cells.size()>1 || cells.first().begin>0 || cells.last().end<row.size());
 }
 
 Block parseBlock(const QStringList &lines, int pos)
@@ -48,7 +60,6 @@ Block parseBlock(const QStringList &lines, int pos)
     static const QRegularExpression list(R"(^([ \t]*)([-+*]|\d{1,9}[.)])[ \t]+(?:(\[[ xX]\])(?:[ \t]+|$))?)");
     static const QRegularExpression callout(R"(^ {0,3}>\s*\[!(NOTE|TIP|IMPORTANT|CAUTION|WARNING)\]\s*$)",
                                              QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression image(R"rx(^!\[([^\]]*)\]\((?:<([^>]+)>|([^\s]+?))(?:\s+"[^"]*")?\)\s*$)rx");
     static const QRegularExpression note(R"(^ {0,3}\[\^([^\]\s]+)\]:\s*)");
     static const QRegularExpression setext(R"(^ {0,3}(=+|-+)\s*$)");
     const int n = int(lines.size());
@@ -69,7 +80,8 @@ Block parseBlock(const QStringList &lines, int pos)
             }
         }
     }
-    if (const auto m = fence.match(line); m.hasMatch()) {
+    if (const auto m = fence.match(line); m.hasMatch() &&
+        !(m.capturedView(1).startsWith(QChar(96)) && m.capturedView(2).contains(QChar(96)))) {
         const auto tag = m.captured(1);
         b.info = m.captured(2).simplified().section(' ', 0, 0).toLower();
         b.kind = b.info == "mermaid" ? Kind::Diagram :
@@ -116,8 +128,12 @@ Block parseBlock(const QStringList &lines, int pos)
         b.prefix = int(m.capturedLength());
         return b;
     }
-    if (const auto m = image.match(text); m.hasMatch())
-        return {Kind::Image, pos, pos, 0, 0, m.hasCaptured(2) ? m.captured(2) : m.captured(3)};
+    if (text.startsWith("![") && text.endsWith(')')) {
+        const auto spans=inlineSpans(text);
+        if (spans.size()==1 && spans.first().mark==Mark::Image && spans.first().start==0 &&
+            spans.first().end==text.size())
+            return {Kind::Image,pos,pos,0,0,spans.first().target};
+    }
     if (const auto m = note.match(line); m.hasMatch())
         return {Kind::Footnote, pos, pos, int(m.capturedLength()), 0, m.captured(1)};
     if (pos + 1 < n) {
@@ -125,7 +141,7 @@ Block parseBlock(const QStringList &lines, int pos)
         if (tableStart(line, next)) {
             b.kind = Kind::Table;
             ++b.last;
-            while (b.last + 1 < n && lines[b.last + 1].contains('|') && b.count() < 2000)
+            while (b.last+1<n && b.count()<=TableData::maxRows && tableRow(lines[b.last+1]))
                 ++b.last;
             return b;
         }
@@ -281,8 +297,13 @@ QString Manuscript::content(const Block &b) const
         static const QRegularExpression hashes("\\s+#+\\s*$");
         return lines[b.first].mid(b.prefix).remove(hashes).trimmed();
     }
-    if (b.kind == Kind::Image)
-        return lines[b.first].section("](", 0, 0).trimmed().mid(2);
+    if (b.kind == Kind::Image) {
+        const auto line=lines[b.first].trimmed();
+        const auto spans=inlineSpans(line);
+        if (spans.isEmpty()) return line;
+        const auto &image=spans.first();
+        return unescapeLinkLabel(line.mid(image.innerStart,image.innerEnd-image.innerStart));
+    }
     return lines[b.first].mid(b.prefix);
 }
 
@@ -310,14 +331,15 @@ QList<CellRange> tableCellRanges(QStringView row)
     // Literal pipes in a formula, code span or wiki alias are not column
     // separators. Editing, pasting and rendering must agree on these offsets.
     QList<Span> spans;
-    if (row.contains('$') || row.contains(QChar(96)) || row.contains(u"[["))
+    if (row.contains('$') || row.contains(QChar(96)) || row.contains(u"[[") || row.contains(u"]("))
         spans=inlineSpans(row.toString());
     auto span=spans.cbegin();
     QList<CellRange> cells;
     for (int i=a;i<b;++i) {
         if (row[i]!='|' || escaped(row,i)) continue;
         while (span!=spans.cend() && (span->end<=i ||
-               (span->mark!=Mark::Math && span->mark!=Mark::Code && span->mark!=Mark::Wiki))) ++span;
+               (span->mark!=Mark::Math && span->mark!=Mark::Code && span->mark!=Mark::Wiki &&
+                span->mark!=Mark::Link && span->mark!=Mark::Image))) ++span;
         if (span!=spans.cend() && span->start<i) continue;
         cells.append({a,i});
         a=i+1;
@@ -326,11 +348,50 @@ QList<CellRange> tableCellRanges(QStringView row)
     return cells;
 }
 
+namespace {
+QString tablePipes(const QString &text,bool encode)
+{
+    if (!text.contains('|')) return text;
+    // TeX uses \| for a norm. Its pipes are already protected by the
+    // formula span and must survive cell edits and table serialization.
+    const auto spans=text.contains('$') ? inlineSpans(text) : QList<Span>{};
+    auto span=spans.cbegin();
+    QString out;
+    int begin=0;
+    for (int i=0;i<text.size();++i) {
+        if (text[i]!='|') continue;
+        while (span!=spans.cend() && (span->end<=i || span->mark!=Mark::Math)) ++span;
+        if (span!=spans.cend() && span->start<i) continue;
+        int slash=i;
+        while (slash>begin && text[slash-1]=='\\') --slash;
+        // A structural separator has an even number of backslashes before
+        // it. Encode n literal backslashes and a pipe as 2n+1 backslashes.
+        const int n=i-slash;
+        out+=QStringView(text).mid(begin,slash-begin);
+        out+=QString(encode ? 2*n+1 : n/2,'\\');
+        out+='|';
+        begin=i+1;
+    }
+    out+=QStringView(text).mid(begin);
+    return out;
+}
+} // namespace
+
+QString encodeTableCell(const QString &value)
+{
+    return tablePipes(value,true).replace('\n',"<br>");
+}
+
+QString decodeTableCell(const QString &value)
+{
+    return tablePipes(value,false);
+}
+
 QStringList splitRow(QStringView row)
 {
     QStringList cells;
     for (const auto [start,end] : tableCellRanges(row))
-        cells.append(row.mid(start,end-start).trimmed().toString().replace("\\|","|"));
+        cells.append(decodeTableCell(row.mid(start,end-start).trimmed().toString()));
     return cells;
 }
 
@@ -363,7 +424,7 @@ QString TableData::markdown() const
         marker.append(align == Qt::AlignHCenter ? ":---:" : align == Qt::AlignRight ? "---:" : "---");
     for (auto row : rows) {
         for (auto &value : row)
-            value.replace('|', "\\|").replace('\n', "<br>");
+            value=encodeTableCell(value);
         out << "| " + row.join(" | ") + " |";
         if (out.size() == 1)
             out << "| " + marker.join(" | ") + " |";
@@ -418,13 +479,28 @@ int headingIndex(const QList<Heading> &headings,const QString &fragment)
     return -1;
 }
 
+QString escapeLinkLabel(QString text)
+{
+    return text.replace("\\","\\\\").replace("[","\\[").replace("]","\\]");
+}
+
+QString unescapeLinkLabel(QString text)
+{
+    static const QRegularExpression escaped(R"(\\([\\\[\]]))");
+    return text.replace(escaped,"\\1");
+}
+
 QList<Span> inlineSpans(const QString &text)
 {
     QList<Span> spans;
     if (text.isEmpty() || text.size() > 32768)
         return spans;
     static const QRegularExpression tokens(
-        R"rx(\\([\\_*\x60!$#\[\]<>~|^])|(\x60+)([^\x60]+)\2|\$([^$\s](?:[^$\n]*?[^$\s])?)\$|(!?)\[([^\]\n]*)\]\((<[^>]+>|(?:[^()\s]|\([^()\n]*\))+)(?:\s+"[^"]*")?\)|\[\[([^|\]\n]+)(?:\|([^\]\n]+))?\]\]|\[\^([^\]\s]+)\]|<(https?://[^>\s]+)>|\*{1,3}|_{1,3}|~~|==|~|\^|</?(?:u|mark|sub|sup)>)rx");
+        R"rx(\\([\\_*\x60!$#\[\]<>~|^])|(?<!\x60)(\x60++)([^\n]+?)(?<!\x60)\2(?!\x60))rx"
+        R"rx(|\$([^$\s](?:[^$\n]*?[^$\s])?)\$)rx"
+        R"rx(|(!?)\[((?:\\[^\n]|[^\]\\\n])*+)\]\((<[^>\n]+>|(?:\\[^\n]|[^()\\\s]|\((?:\\[^\n]|[^()\\\n])*\))+))rx"
+        R"rx((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\))rx"
+        R"rx(|\[\[([^|\]\n]+)(?:\|([^\]\n]+))?\]\]|\[\^([^\]\s]+)\]|<(https?://[^>\s]+)>|\*{1,3}|_{1,3}|~~|==|~|\^|</?(?:u|mark|sub|sup)>)rx");
     struct Open { QString marker; int start, length; };
     QList<Open> stack;
     auto matches = tokens.globalMatch(text);
@@ -435,12 +511,21 @@ QList<Span> inlineSpans(const QString &text)
             spans.append({mark, a, b, int(match.capturedStart(visible)), int(match.capturedEnd(visible)), dest});
         };
         if (match.hasCaptured(1)) { add(Mark::Escape, 1); continue; }
-        if (match.hasCaptured(2)) { add(Mark::Code, 3); continue; }
+        if (match.hasCaptured(2)) {
+            add(Mark::Code,3);
+            const auto code=match.capturedView(3);
+            if (code.startsWith(' ') && code.endsWith(' ') && !code.trimmed().isEmpty()) {
+                ++spans.last().innerStart;
+                --spans.last().innerEnd;
+            }
+            continue;
+        }
         if (match.hasCaptured(4)) { add(Mark::Math, 4); continue; }
         if (match.hasCaptured(5)) {
             auto url = match.captured(7);
             if (url.startsWith('<'))
                 url = url.mid(1, url.size() - 2);
+            url.replace("\\(","(").replace("\\)",")");
             add(match.captured(5).isEmpty() ? Mark::Link : Mark::Image, 6, url);
             continue;
         }

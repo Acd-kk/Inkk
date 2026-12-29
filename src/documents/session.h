@@ -20,6 +20,11 @@ struct Note
     int cursor = 0;
     int anchor = 0;
     int scroll = 0;
+    // In-memory anchor for a tab whose viewport or font changes while hidden.
+    // Persisted positions still fall back to the absolute scroll offset.
+    int scrollLine = -1;
+    qreal scrollWithin = 0;
+    bool atBottom = false;
     int horizontalScroll = 0;
     int previewScroll = 0;
     int previewAnchor = 0;
@@ -44,7 +49,6 @@ struct Note
     static Note restore(const QJsonObject &object);
 };
 
-QString fileIdentity(const QString &path);
 // Compare paths already normalized by the workspace index without a disk
 // lookup per node. Unix volumes may contain both Note.md and note.md.
 #ifdef Q_OS_WIN
@@ -59,12 +63,13 @@ struct Recovery {
     QString path;
     Note note;
     QDateTime modified;
+    QByteArray snapshotDigest; // Recovery JSON, independent of the original file's digest.
 };
 
 class Journal
 {
 public:
-    explicit Journal(QString base = {});
+    explicit Journal(QString base = {}, qsizetype maxSnapshotBytes = 128 * 1024 * 1024);
     QList<Recovery> available() const;
     bool checkpoint(const Note &note);
     void forget(const QString &id);
@@ -76,6 +81,7 @@ private:
     QString root;
     QString current;
     QString lastError;
+    const qsizetype byteLimit;
     std::unique_ptr<QLockFile> lock;
 };
 

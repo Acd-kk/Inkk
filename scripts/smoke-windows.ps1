@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string] $Archive)
 
 $ErrorActionPreference = 'Stop'
@@ -101,6 +101,40 @@ pie showData
         }
     } finally {
         if (!$program.HasExited -and $program.Path -eq $exe) { Stop-Process -InputObject $program }
+    }
+    # Exercise the deployed local socket with ordinary file arguments. An
+    # explicit --lang or --new is supposed to bypass reuse, so omit both.
+    $env:INKK_PROFILE=Join-Path $dir 'shell-profile'
+    $title='河边 记录.txt'
+    [IO.File]::WriteAllText((Join-Path $dir $title),'来自第二个进程',[Text.UTF8Encoding]::new($false))
+    $owner=Start-Process -FilePath $exe -ArgumentList '试写.md' -WindowStyle Hidden -WorkingDirectory $dir -PassThru
+    try {
+        [void]$owner.WaitForInputIdle(8000)
+        $timer=[Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 100
+            $owner.Refresh()
+        } while (!$owner.HasExited -and $owner.MainWindowTitle -notlike '*试写.md*' -and $timer.ElapsedMilliseconds -lt 8000)
+        if ($owner.HasExited -or $owner.MainWindowTitle -notlike '*试写.md*') { throw 'First file did not open.' }
+        $window=$owner.MainWindowHandle
+        $sender=Start-Process -FilePath $exe -ArgumentList 'Makefile',('"'+$title+'"') -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+        try {
+            if (!$sender.WaitForExit(8000) -or $sender.ExitCode -ne 0) { throw 'Second launch did not forward the files.' }
+        } finally {
+            if (!$sender.HasExited -and $sender.Path -eq $exe) { Stop-Process -InputObject $sender }
+        }
+        $timer.Restart()
+        do {
+            Start-Sleep -Milliseconds 100
+            $owner.Refresh()
+        } while (!$owner.HasExited -and !$owner.MainWindowTitle.Contains($title) -and $timer.ElapsedMilliseconds -lt 8000)
+        if ($owner.HasExited -or $owner.MainWindowHandle -ne $window -or !$owner.MainWindowTitle.Contains($title)) {
+            throw 'Forwarded document did not appear in the original window.'
+        }
+        if (!$owner.CloseMainWindow() -or !$owner.WaitForExit(6000) -or $owner.ExitCode -ne 0) { throw 'File close failed' }
+        Write-Host 'Same-window file opening verified'
+    } finally {
+        if (!$owner.HasExited -and $owner.Path -eq $exe) { Stop-Process -InputObject $owner }
     }
     # --preview with no file uses a separate temporary profile, even when
     # INKK_PROFILE is already set by the surrounding environment.

@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QNetworkAccessManager>
 #include <QPointer>
+#include <QTimer>
 #include <QUrl>
 
 namespace inkk {
@@ -19,11 +20,15 @@ struct ChatConfig {
     QNetworkRequest networkRequest() const;
     QByteArray request(const QJsonArray &messages) const;
     QString account() const;
-    static ChatConfig load();
+    QString serviceId() const { return account()+'\n'+model; }
+    static ChatConfig load(bool credentials = true);
 };
 
 struct StreamDecoder {
     QByteArray pending;
+    qsizetype scanned = 0;
+    QByteArray record;
+    int depth = 0;
     QString text;
     QString error;
     bool complete = false;
@@ -35,6 +40,7 @@ class ChatClient : public QObject
     Q_OBJECT
 public:
     explicit ChatClient(QObject *parent = nullptr);
+    ~ChatClient() override;
     void send(const ChatConfig &config,const QJsonArray &messages);
     void cancel();
     bool busy() const { return !reply.isNull(); }
@@ -43,9 +49,13 @@ signals:
     void finished(const QString &content,const QString &error);
 private:
     void receive(bool final);
+    void flush();
+    void stop();
     QNetworkAccessManager manager;
     QPointer<QNetworkReply> reply;
     StreamDecoder decoder;
+    QTimer update;
+    qsizetype delivered = 0;
     qint64 received = 0;
 };
 

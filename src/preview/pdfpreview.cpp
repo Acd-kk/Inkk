@@ -13,6 +13,7 @@
 #include <wrl/client.h>
 #include <winstring.h>
 #elif defined(INKK_PDF_PREVIEW)
+#include <QFile>
 #include <QPdfDocument>
 #endif
 
@@ -144,9 +145,15 @@ FilePreview loadPdfPage(const QString &path,int page)
 #ifdef Q_OS_WIN
     if (pdfabi::render(path,page,result)) return result;
 #elif defined(INKK_PDF_PREVIEW)
-    // Each background task owns its document, including the backing file.
+    // Qt PDF 6.4 retains loader allocations for truncated files. Check the
+    // trailer on the same open device before handing a partial download to it.
+    QFile input(path);
     QPdfDocument pdf(nullptr);
-    if (pdf.load(path)==QPdfDocument::Error::None && pdf.pageCount()>0 && pdf.pageCount()<=1000000) {
+    constexpr qint64 trailerLimit=64*1024;
+    if (input.open(QIODevice::ReadOnly) && input.seek(qMax<qint64>(0,input.size()-trailerLimit))
+        && input.read(trailerLimit).contains("%%EOF") && input.seek(0))
+        pdf.load(&input);
+    if (pdf.status()==QPdfDocument::Status::Ready && pdf.pageCount()>0 && pdf.pageCount()<=1000000) {
         const int index=qBound(0,page,pdf.pageCount()-1);
         const auto size=pdf.pagePointSize(index);
         if (std::isfinite(size.width()) && std::isfinite(size.height()) &&

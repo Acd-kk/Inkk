@@ -226,13 +226,13 @@ void Dialog::adjustToContent()
     if (isVisible()) fitContent();
 }
 
-void Dialog::setPanelSize(QSize size,QListWidget *rows)
+void Dialog::setPanelSize(QSize size,QListView *rows)
 {
     const auto bounds=(parentWidget() ? parentWidget()->screen() : screen())->availableGeometry();
     const auto windowSize=(size+QSize(2*frame,2*frame)).boundedTo(bounds.size());
     setFixedWidth(windowSize.width());
     resize(windowSize);
-    if (!rows || !rows->count()) return;
+    if (!rows || !rows->model() || !rows->model()->rowCount()) return;
     // Finish the initial view on a complete row. Keep the window still
     // when later typing, filtering or scrolling changes the results.
     ensurePolished();
@@ -240,7 +240,7 @@ void Dialog::setPanelSize(QSize size,QListWidget *rows)
     content->layout()->activate();
     const int available=rows->height()-2*rows->frameWidth();
     int used=0;
-    for (int i=0;i<rows->count();++i) {
+    for (int i=0;i<rows->model()->rowCount();++i) {
         const int row=rows->sizeHintForRow(i);
         if (used+row>available) {
             if (used>0) resize(width(),height()-(available-used));

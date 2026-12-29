@@ -5,6 +5,7 @@
 #include "render/textstyle.h"
 #include "render/typeset.h"
 #include <QAbstractTextDocumentLayout>
+#include <QScopedValueRollback>
 #include <QTextBlock>
 
 namespace inkk {
@@ -16,6 +17,7 @@ class PaperLayout final : public QAbstractTextDocumentLayout
     Q_OBJECT
 public:
     explicit PaperLayout(QTextDocument *document, const QString &fileLanguage = {});
+    [[nodiscard]] QScopedValueRollback<int> managingGeometry();
     void draw(QPainter *p, const PaintContext &context) override;
     int hitTest(const QPointF &point, Qt::HitTestAccuracy accuracy) const override;
     int pageCount() const override { return 1; }
@@ -72,7 +74,7 @@ private:
         QList<std::shared_ptr<const Figure>> leases;
     };
     void reflow(bool parse, int onlyLine = -1, int changedFirst = -1, int changedLast = -1);
-    void layoutLine(int index, QTextBlock block, qreal width);
+    void layoutLine(int index, QTextBlock block, qreal width, const QTextOption &option);
     void measureCard(const Block &b, qreal width);
     void drawCard(QPainter *p, const Block &b) const;
     void drawDecoration(QPainter *p, const Block &b, int i) const;
@@ -91,6 +93,7 @@ private:
     int raw = -1;
     int caret = -1;
     int activeLine = -1;
+    int geometryRevision = -1;
     int padding = 0;
     qreal pageWidth = 640;
     qreal laidOutWidth = 0;

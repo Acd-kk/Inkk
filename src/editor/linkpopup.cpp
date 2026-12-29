@@ -126,7 +126,7 @@ void LinkPopup::complete()
         reset();
         return;
     }
-    const auto query=wikiQuery(cursor.block().text(),cursor.positionInBlock());
+    const auto query=wikiQuery(model.lines.at(row),cursor.positionInBlock());
     if (!query.valid()) {
         reset();
         return;
@@ -148,7 +148,7 @@ void LinkPopup::complete()
         const auto name=query.typed.left(hash);
         const int file=links.resolve(source,name);
         if (!name.isEmpty() && file<0) { reset(); return; }
-        const auto sections=file<0 || files[file].path==source ? editor->headings() : files[file].headings;
+        const auto sections=file<0 || !files[file].path.compare(source,pathCase) ? editor->headings() : files[file].headings;
         QSet<QString> seen;
         for (const auto &section : sections) {
             const int score=fuzzyMatch(section.text,filter);
@@ -158,15 +158,23 @@ void LinkPopup::complete()
             if (score<0) continue;
             auto detail=QString("H%1").arg(section.level);
             if (repeated) detail+="  ·  "+section.id;
-            matches.append({score,section.text,detail,file,repeated ? section.id : section.text});
+            const bool exact=section.text.compare(filter,Qt::CaseInsensitive)==0;
+            matches.append({exact ? -1 : score,section.text,detail,file,repeated ? section.id : section.text});
         }
     } else {
         for (int i=0;i<files.size();++i) {
             const auto &entry=files.at(i);
-            if (entry.path==source || !isMarkdown(entry.path)) continue;
-            const int score=fuzzyMatch(entry.title+" "+entry.relative,filter);
+            if (!entry.path.compare(source,pathCase) || !isMarkdown(entry.path)) continue;
+            const int titleScore=fuzzyMatch(entry.title,filter);
+            const int pathScore=fuzzyMatch(entry.relative,filter);
+            int score=titleScore<0 ? pathScore : pathScore<0 ? titleScore : qMin(titleScore,pathScore);
             if (score>=0) {
                 const auto info=QFileInfo(entry.relative);
+                if (!filter.isEmpty()) {
+                    if (!entry.relative.compare(filter,pathCase) || !info.fileName().compare(filter,pathCase) ||
+                        !info.completeBaseName().compare(filter,pathCase)) score=-2;
+                    else if (!entry.title.compare(filter,Qt::CaseInsensitive)) score=-1;
+                }
                 const bool same=info.completeBaseName()==entry.title;
                 const auto detail=same ? (info.path()=="." ? QString() : info.path()) : entry.relative;
                 matches.append({score,entry.title,detail,i});
@@ -203,6 +211,9 @@ void LinkPopup::complete()
         item->setData(Qt::UserRole,target);
         item->setData(ResultDelegate::Compact,true);
         item->setData(ResultDelegate::Detail,match.detail);
+        item->setData(ResultDelegate::Pattern,filter);
+        item->setData(ResultDelegate::Highlight,-1);
+        item->setToolTip(match.heading+"  "+match.detail);
         item->setData(Qt::AccessibleTextRole,match.heading+"  "+match.detail);
         item->setSizeHint({0,rowHeight});
     }
@@ -256,14 +267,14 @@ void LinkPopup::showExcerpt()
     int file=notes.resolve(from,hovered);
     if (hovered.startsWith('#')) {
         for (int i=0;i<library.files.size();++i)
-            if (library.files.at(i).path==from) { file=i; break; }
+            if (!library.files.at(i).path.compare(from,pathCase)) { file=i; break; }
     }
     if (file<0) return;
     const auto &entry=library.files.at(file);
     if (!entry.path.isEmpty() && !isMarkdown(entry.path)) return;
     const int section=headingIndex(entry.headings,fragment);
     if (!fragment.isEmpty() && section<0) return;
-    const auto heading=section<0 ? entry.title : entry.headings.at(section).text;
+    const auto heading=section<0 ? notes.displayName(file) : entry.headings.at(section).text;
     const auto text=notes.excerpt(file,fragment);
     if (text.isEmpty() && entry.nameOnly) return;
     suggesting=false;
@@ -333,11 +344,18 @@ bool LinkPopup::eventFilter(QObject *obj,QEvent *event)
             && (movedInList || savedPosition>start+2) && list->currentItem()
             && !list->currentItem()->data(Qt::UserRole).toString().contains('#');
         const bool handle=section || (!mods && (code==Qt::Key_Down || code==Qt::Key_Up ||
+            code==Qt::Key_PageDown || code==Qt::Key_PageUp ||
             code==Qt::Key_Escape || code==Qt::Key_Tab || code==Qt::Key_Enter || code==Qt::Key_Return));
         if (handle) {
             event->accept();
             if (type==QEvent::ShortcutOverride) return true;
             if (code==Qt::Key_Escape) reset();
+            else if (code==Qt::Key_PageUp || code==Qt::Key_PageDown) {
+                movedInList=true;
+                const int rows=qMax(1,list->viewport()->height()/qMax(1,list->sizeHintForRow(0)));
+                const int next=list->currentRow()+(code==Qt::Key_PageDown ? rows : -rows);
+                list->setCurrentRow(qBound(0,next,list->count()-1));
+            }
             else if (code==Qt::Key_Down || code==Qt::Key_Up) {
                 movedInList=true;
                 list->setCurrentRow((list->currentRow()+list->count()+(code==Qt::Key_Down ? 1 : -1))%list->count());

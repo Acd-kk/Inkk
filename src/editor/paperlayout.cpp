@@ -9,6 +9,7 @@
 #include <QScopedValueRollback>
 #include <QTextDocument>
 #include <QTimer>
+#include <QVarLengthArray>
 #include <algorithm>
 
 namespace inkk {
@@ -120,6 +121,11 @@ void PaperLayout::setRawBlock(int first)
 void PaperLayout::setCaret(int offset)
 {
     const int line = document()->findBlock(offset).blockNumber();
+    if (!document()->isLayoutEnabled()) {
+        activeLine=line;
+        caret=offset;
+        return;
+    }
     if (line < 0 || line >= book.lines.size())
         return;
     const int previous = activeLine;
@@ -154,9 +160,21 @@ void PaperLayout::setCaret(int offset)
     }
 }
 
+QScopedValueRollback<int> PaperLayout::managingGeometry()
+{
+    return QScopedValueRollback<int>(geometryRevision,rows.isEmpty() ? -1 : document()->revision());
+}
+
 void PaperLayout::documentChanged(int position, int removed, int added)
 {
     if (layingOut)
+        return;
+    // QTextEdit reports a full insert when rebinding a tab or resetting its
+    // page width. configure() handles the real viewport and style changes.
+    // Ignore only synthetic inserts while the text and shaped rows survive.
+    if (geometryRevision>=0 && position==0 && !removed && added==document()->characterCount()
+        && geometryRevision==document()->revision() && rows.size()==document()->blockCount()
+        && document()->firstBlock().layout()->lineCount()>0)
         return;
     const auto block=document()->findBlock(position);
     const int i=block.blockNumber();
@@ -174,7 +192,7 @@ void PaperLayout::documentChanged(int position, int removed, int added)
     }
     const auto tail=document()->findBlock(qMin(position+added,document()->characterCount()-1));
     const bool partial=sameWidth && !book.lines.isEmpty() && rows.size()==book.lines.size()
-        && i>=0 && tail.isValid() && (added || removed);
+        && i>=0 && tail.isValid() && (added || removed) && (i>0 || tail.blockNumber()+1<count);
     reflow(true,-1,partial ? i : -1,tail.blockNumber());
 }
 
@@ -185,7 +203,7 @@ void PaperLayout::refresh()
 
 void PaperLayout::reflow(bool parse,int only,int changedFirst,int changedLast)
 {
-    if (layingOut)
+    if (layingOut || !document()->isLayoutEnabled())
         return;
     QScopedValueRollback guard(layingOut, true);
     Manuscript before;
@@ -200,6 +218,7 @@ void PaperLayout::reflow(bool parse,int only,int changedFirst,int changedLast)
         const int removed=changedLast-changedFirst+1+before.lines.size()-document()->blockCount();
         if (reuse && removed>=0 && changedFirst+removed<=before.lines.size() && changedLast<document()->blockCount()) {
             QStringList changed;
+            changed.reserve(changedLast-changedFirst+1);
             auto block=document()->findBlockByNumber(changedFirst);
             for (int i=changedFirst;i<=changedLast;++i,block=block.next()) changed.append(block.text());
             book=before.replaceLines(changedFirst,removed,changed);
@@ -236,7 +255,24 @@ void PaperLayout::reflow(bool parse,int only,int changedFirst,int changedLast)
             if (heights.contains(prior)) rowSizes.insert(b.first,heights.value(prior));
         }
     }
-    const int begin = qMax(0, only);
+    int begin = qMax(0, only);
+    if (reuse && changedFirst>1 && previousCards.isEmpty() && previousPictures.isEmpty()) {
+        // Compare actual parsed blocks, so a newly closed fence or formula
+        // can still invalidate earlier rows. Leave the adjacent block to Qt.
+        int limit=changedFirst-1;
+        if (activeLine>=0) limit=qMin(limit,activeLine);
+        if (raw>=0) limit=qMin(limit,raw);
+        const auto count=qMin(book.blocks.size(),before.blocks.size());
+        for (int k=0;k<count;++k) {
+            const auto &b=book.blocks.at(k);
+            if (b.last>=limit || b!=before.blocks.at(k)) break;
+            begin=b.last+1;
+        }
+        std::copy_n(beforeRows.cbegin(),begin,rows.begin());
+    }
+    auto option=document()->defaultTextOption();
+    option.setWrapMode(visual || style.wrapSource ? QTextOption::WrapAtWordBoundaryOrAnywhere : QTextOption::NoWrap);
+    option.setTabStopDistance(QFontMetricsF(style.mono(visual ? 0 : style.size)).horizontalAdvance("    "));
     qreal y = begin == 0 ? padding : rows[begin - 1].y + rows[begin - 1].height;
     auto block = document()->findBlockByNumber(begin);
     bool propagate=false;
@@ -269,7 +305,7 @@ void PaperLayout::reflow(bool parse,int only,int changedFirst,int changedLast)
         }
         if (!retained && (only < 0 || only == i || propagate)) {
             pictures.remove(i);
-            layoutLine(i, block, width);
+            layoutLine(i,block,width,option);
             propagate=only>=0 && oldState!=row.continuation && (!language.isEmpty() || i<book.at(i).last);
         }
         block.layout()->setPosition({0, row.y});
@@ -370,7 +406,7 @@ bool PaperLayout::editingRule(int line) const
            && caret<book.offsets[line]+book.lines[line].size();
 }
 
-void PaperLayout::layoutLine(int i, QTextBlock block, qreal width)
+void PaperLayout::layoutLine(int i, QTextBlock block, qreal width, const QTextOption &option)
 {
     auto &row = rows[i];
     const auto &b = book.at(i);
@@ -430,10 +466,7 @@ void PaperLayout::layoutLine(int i, QTextBlock block, qreal width)
     if (!composing)
         layout->setFormats(styles(i, b, display));
     layout->setCacheEnabled(true);
-    auto option = document()->defaultTextOption();
-    const bool wrap=visual || style.wrapSource;
-    option.setWrapMode(wrap ? QTextOption::WrapAtWordBoundaryOrAnywhere : QTextOption::NoWrap);
-    option.setTabStopDistance(QFontMetricsF(style.mono(visual ? 0 : style.size)).horizontalAdvance("    "));
+    const bool wrap=option.wrapMode()!=QTextOption::NoWrap;
     layout->setTextOption(option);
     const bool hiddenLine = !composing && (card || underline || (display &&
         ((b.kind == Kind::Rule && !editingRule(i)) || (code && (first || (last && b.closed)))
@@ -595,6 +628,18 @@ void PaperLayout::appendMarkup(int i, FormatList &ranges, bool display)
         if (span.innerStart > span.start)
             ranges.append({span.start, span.innerStart - span.start, syntax});
         ranges.append({span.innerStart, span.innerEnd - span.innerStart, emphasis(span.mark, style)});
+        // A link occupies one span, so its label has no separate Escape
+        // spans. Hide only the escapes consumed by unescapeLinkLabel().
+        if (hide && (span.mark==Mark::Link || span.mark==Mark::Image)) {
+            for (int j=span.innerStart;j+1<span.innerEnd;++j) {
+                if (text[j]!='\\') continue;
+                const auto next=text[j+1];
+                if (next=='\\' || next=='[' || next==']') {
+                    ranges.append({j,1,syntax});
+                    ++j;
+                }
+            }
+        }
         if (span.end > span.innerEnd)
             ranges.append({span.innerEnd, span.end - span.innerEnd, syntax});
     }
@@ -924,6 +969,20 @@ void PaperLayout::draw(QPainter *p, const PaintContext &context)
     const int top = lineAt(clip.top());
     const int bottom = lineAt(clip.bottom());
     auto block = document()->findBlockByNumber(top);
+    // Search results can cover thousands of lines. Discard offscreen
+    // matches once per paint, keeping the order of overlapping highlights.
+    struct Highlight { int start, end; const QTextCharFormat *format; };
+    QVarLengthArray<Highlight,16> visible;
+    if (!context.selections.isEmpty()) {
+        const auto &last=book.at(bottom);
+        const int start=block.position();
+        const int end=cards.contains(last.first) ? book.end(last)+1
+            : book.offsets[bottom]+int(book.lines[bottom].size())+1;
+        for (const auto &sel : context.selections) {
+            const int a=sel.cursor.selectionStart(), z=sel.cursor.selectionEnd();
+            if (z>start && a<end && a<z) visible.append({a,z,&sel.format});
+        }
+    }
     p->save();
     p->setRenderHint(QPainter::Antialiasing);
     p->setClipRect(clip, Qt::IntersectClip);
@@ -945,21 +1004,25 @@ void PaperLayout::draw(QPainter *p, const PaintContext &context)
 
         auto *layout = block.layout();
         const int at = block.position();
+        // A rendered table or diagram occupies its first row. Selections
+        // in the remaining zero-height source rows belong to the same card.
+        const bool card=cards.contains(b.first);
+        const int length=card ? book.end(b)+1-at : block.length();
         FormatList selections;
-        for (const auto &sel : context.selections) {
-            const int a = sel.cursor.selectionStart() - at;
-            const int end = sel.cursor.selectionEnd() - at;
-            if (end <= 0 || a >= block.length())
+        for (const auto &sel : visible) {
+            const int a=sel.start-at, end=sel.end-at;
+            if (end<=0 || a>=length)
                 continue;
-            const int first = qMax(0, a);
-            selections.append({first, qMin(block.length(), end) - first, sel.format});
-        }
-        if (cards.contains(b.first)) {
-            if (!selections.isEmpty()) {
-                auto fade = t.accent;
+            if (card) {
+                auto fade=t.accent;
                 fade.setAlpha(40);
-                p->fillRect(cardRect(b), fade);
+                p->fillRect(cardRect(b),fade);
+                break;
             }
+            const int first = qMax(0, a);
+            selections.append({first,qMin(length,end)-first,*sel.format});
+        }
+        if (card) {
             p->restore();
             continue;
         }

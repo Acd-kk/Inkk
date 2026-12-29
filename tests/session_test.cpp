@@ -2,6 +2,9 @@
 #include "workspace/graph.h"
 #include "workspace/workspaceindex.h"
 #include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QLockFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextCursor>
@@ -80,6 +83,69 @@ private slots:
         QVERIFY(observer.discard(all.front()));
         QVERIFY(observer.available().isEmpty());
         QVERIFY(!observer.discard(all.front()));
+    }
+
+    void oversizedDraftPreservesLastRecovery()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        Journal reader(root.path(),1024);
+        {
+            Journal writer(root.path(),1024);
+            Note n;
+            n.draftId="large";
+            n.file.text="saved checkpoint";
+            QVERIFY(writer.checkpoint(n));
+            n.file.text=QString(400,QChar(u'中')); // under the character limit, over the JSON byte limit
+            QVERIFY(!writer.checkpoint(n));
+            QVERIFY(!writer.error().isEmpty());
+            n.file.text=QString(2048,'a');
+            QVERIFY(!writer.checkpoint(n));
+            QVERIFY(!writer.error().isEmpty());
+        }
+        const auto drafts=reader.available();
+        QCOMPARE(drafts.size(),1);
+        QCOMPARE(drafts.front().note.file.text,"saved checkpoint");
+        QVERIFY(reader.discard(drafts.front()));
+    }
+
+    void deletingDraftRechecksLockAndContent()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        Journal reader(root.path());
+        {
+            Journal writer(root.path());
+            Note n;
+            n.draftId="shared";
+            n.file.text="old draft";
+            QVERIFY(writer.checkpoint(n));
+        }
+        const auto drafts=reader.available();
+        QCOMPARE(drafts.size(),1);
+        auto stale=drafts.front();
+        QLockFile other(QFileInfo(stale.path).absoluteDir().filePath("active.lock"));
+        QVERIFY(other.tryLock());
+        QVERIFY(!reader.discard(stale));
+        QVERIFY(QFileInfo::exists(stale.path));
+        other.unlock();
+
+        auto replacement=stale.note;
+        replacement.file.text="new draft";
+        const auto bytes=QJsonDocument(replacement.snapshot()).toJson(QJsonDocument::Compact);
+        QFile file(stale.path);
+        QCOMPARE(bytes.size(),file.size());
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes),bytes.size());
+        file.close();
+        // Simulate two writes in one tick of a coarse filesystem clock.
+        stale.modified=QFileInfo(file).lastModified();
+        QVERIFY(!reader.discard(stale));
+        const auto updated=reader.available();
+        QCOMPARE(updated.size(),1);
+        QCOMPARE(updated.front().note.file.text,replacement.file.text);
+        QVERIFY(reader.discard(updated.front()));
+        QVERIFY(!QFileInfo::exists(stale.path));
     }
 
     void mixedProject()

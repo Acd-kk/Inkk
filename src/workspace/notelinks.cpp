@@ -9,6 +9,16 @@
 
 namespace inkk {
 namespace {
+constexpr int ambiguous=-2;
+
+void addName(QHash<QString,int> &index,const QString &name,int file)
+{
+    if (name.isEmpty()) return;
+    auto it=index.find(name);
+    if (it==index.end()) index.insert(name,file);
+    else if (it.value()!=file) it.value()=ambiguous;
+}
+
 QString pathKey(const QString &name)
 {
     return pathCase==Qt::CaseInsensitive ? name.toCaseFolded() : name;
@@ -16,7 +26,9 @@ QString pathKey(const QString &name)
 
 QString decoded(const QString &value)
 {
-    return QUrl::fromPercentEncoding(value.toUtf8()).trimmed();
+    if (!value.contains('%')) return value.trimmed();
+    static const QRegularExpression literalPercent("%(?![0-9A-Fa-f]{2})");
+    return QUrl::fromPercentEncoding(QString(value).replace(literalPercent,"%25").toUtf8()).trimmed();
 }
 
 QString snippet(const Entry &entry,int position)
@@ -92,41 +104,53 @@ NoteLinks::NoteLinks(const QList<Entry> &entries) : files(entries)
     for (int i=0;i<files.size();++i) {
         const auto &e = files.at(i);
         if (e.path.isEmpty()) continue;
-        paths.insert(pathKey(e.path),i);
-        if (!e.relative.isEmpty()) relative.insert(pathKey(e.relative),i);
-        if (!isMarkdown(e.path)) {
-            otherNames.insert(e.title.toCaseFolded(),i);
-            continue;
+        const QFileInfo info(e.path);
+        const bool markdown=isMarkdown(e.path);
+        const int extension=info.suffix().size()+1;
+        for (const auto &path : {e.path,e.relative}) {
+            if (path.isEmpty()) continue;
+            const auto key=pathKey(QDir::fromNativeSeparators(path));
+            addName(paths,key,i);
+            if (markdown && key.size()>extension) addName(stems,key.chopped(extension),i);
         }
-        for (auto name : {QFileInfo(e.path).completeBaseName(),e.title}) {
-            name = name.toCaseFolded();
-            const int existing = names.value(name,-1);
-            if (existing<0) names.insert(name,i);
-            else if (existing!=i) duplicates.insert(name);
-        }
+        addName(filenames,pathKey(info.fileName()),i);
+        addName(titles,e.title.trimmed().toCaseFolded(),i);
+        if (markdown) addName(names,info.completeBaseName().toCaseFolded(),i);
     }
 }
 
 int NoteLinks::resolve(const QString &from,const QString &target) const
+{
+    return qMax(-1,match(from,target));
+}
+
+int NoteLinks::match(const QString &from,const QString &target) const
 {
     const auto ref = pathKey(decoded(target.section('#',0,0)).replace('\\','/'));
     // The fragment has already been removed. A leading %23 belongs to the
     // filename and must not become a second fragment separator after decoding.
     if (!ref.startsWith('#') && !isNoteTarget(ref)) return -1;
     const bool hasExtension = !QFileInfo(ref).suffix().isEmpty();
-    auto lookup = [&](const QHash<QString,int> &map,const QString &key) {
-        const int exact = map.value(key,-1);
-        if (hasExtension && exact>=0) return exact;
-        return map.value(key+".md",exact);
+    auto lookup = [&](const QString &key) {
+        const int exact = paths.value(key,-1);
+        if (hasExtension && exact!=-1) return exact;
+        // A .md sibling retains precedence over Foo.markdown or Foo.txt.
+        return paths.value(key+".md",stems.value(key,exact));
     };
     if (!from.isEmpty()) {
         const auto near = pathKey(QDir::cleanPath(QFileInfo(from).absoluteDir().filePath(ref)));
-        if (const int i=lookup(paths,near); i>=0) return i;
+        if (const int i=lookup(near); i!=-1) return i;
     }
-    if (const int i=lookup(relative,QDir::cleanPath(ref)); i>=0) return i;
-    // Titles and aliases are case insensitive even on case-sensitive file systems.
+    // An explicit ./ path must not silently jump to a root-level namesake.
+    if (ref.startsWith("./") || ref.startsWith("../")) return -1;
+    if (const int i=lookup(QDir::cleanPath(ref)); i!=-1) return i;
+    if (ref.contains('/')) return -1;
+    // A short link may use a unique filename (including its extension) or
+    // a heading. A duplicated name is unresolved, independent of scan order.
+    if (hasExtension)
+        if (const int i=filenames.value(ref,-1); i!=-1) return i;
     const auto alias=ref.toCaseFolded();
-    return names.value(alias,otherNames.value(alias,-1));
+    return names.value(alias,titles.value(alias,-1));
 }
 
 QString NoteLinks::reference(const QString &from,int index) const
@@ -139,7 +163,7 @@ QString NoteLinks::reference(const QString &from,int index) const
         QString name=s;
         return name.replace('%',"%25").replace('#',"%23").replace('[',"%5B").replace(']',"%5D").replace('|',"%7C");
     };
-    if (!duplicates.contains(stem.toCaseFolded()) && resolve(from,encode(stem))==index)
+    if (names.value(stem.toCaseFolded(),-1)==index && resolve(from,encode(stem))==index)
         return encode(stem);
     auto name = entry.relative;
     if (name.endsWith(".md",Qt::CaseInsensitive)) name.chop(3);
@@ -151,6 +175,18 @@ QString NoteLinks::reference(const QString &from,int index) const
     return encode(entry.relative);
 }
 
+QString NoteLinks::displayName(int index) const
+{
+    if (index<0 || index>=files.size()) return {};
+    const auto &entry=files.at(index);
+    if (titles.value(entry.title.trimmed().toCaseFolded())!=ambiguous || entry.relative.isEmpty())
+        return entry.title;
+    const QFileInfo path(entry.relative);
+    if (names.value(path.completeBaseName().toCaseFolded(),-1)==ambiguous)
+        return entry.relative;
+    return entry.title+" · "+path.fileName();
+}
+
 Connections NoteLinks::connections(int current,bool mentions) const
 {
     Connections result;
@@ -159,9 +195,9 @@ Connections NoteLinks::connections(int current,bool mentions) const
         const auto &source = files.at(i);
         for (const auto &site : source.references) {
             if ((i==current ? result.outgoing : result.incoming).size()>=Connections::limit) break;
-            const int to = resolve(source.path,site.target);
+            const int to = match(source.path,site.target);
             if (i==current && to!=current) {
-                result.outgoing.append({to,site.position,site.target,snippet(source,site.position)});
+                result.outgoing.append({qMax(-1,to),site.position,site.target,snippet(source,site.position),to==ambiguous});
             } else if (to==current && i!=current) {
                 result.incoming.append({i,site.position,site.target,snippet(source,site.position)});
             }

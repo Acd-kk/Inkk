@@ -588,11 +588,26 @@ QWidget *MainWindow::buildStatus()
     line->addWidget(stateLabel = label("status"));
     stateLabel->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
     stateLabel->setMinimumWidth(32);
-    for (auto **item : {&statsLabel,&posLabel,&encodingLabel}) {
-        *item = label("status");
-        (*item)->setContentsMargins(16,0,0,0);
-        line->addWidget(*item);
+    statsLabel=new QToolButton;
+    statsLabel->setObjectName("statisticsButton");
+    posLabel=new QToolButton;
+    posLabel->setObjectName("cursorButton");
+    for (auto *item:{statsLabel,posLabel}) {
+        item->setProperty("information",true);
+        item->setCursor(Qt::PointingHandCursor);
+        item->setFocusPolicy(Qt::TabFocus);
+        item->setFixedHeight(26);
+        line->addWidget(item);
     }
+    connect(statsLabel,&QToolButton::clicked,this,&MainWindow::showStatistics);
+    connect(posLabel,&QToolButton::clicked,this,[this]{
+        const auto cursor=editor->textCursor();
+        if (cursor.hasSelection()) showStatistics();
+        else paletteDialog(false,false,cursor.blockNumber()+1);
+    });
+    encodingLabel=label("status");
+    encodingLabel->setContentsMargins(10,0,0,0);
+    line->addWidget(encodingLabel);
     line->addStretch();
     sectionButton = toolButton(Glyph::Outline,action["jumpHeading"]->text(),16);
     sectionButton->setObjectName("sectionJump");

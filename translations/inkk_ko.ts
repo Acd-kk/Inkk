@@ -457,6 +457,18 @@ int main() {
         <source>无法预览此 PDF，请用系统应用打开。</source>
         <translation>이 PDF를 미리 볼 수 없습니다. 기본 앱에서 열어 주세요.</translation>
     </message>
+    <message>
+        <source>文件已在其他位置更改，请重新确认后再保存。</source>
+        <translation>다른 곳에서 파일이 변경되었습니다. 다시 확인한 후 저장하세요.</translation>
+    </message>
+    <message>
+        <source>暂时无法锁定文件，请稍后重试。</source>
+        <translation>파일을 잠글 수 없습니다. 잠시 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>草稿超过恢复大小限制，请手动保存。</source>
+        <translation>초안이 복구 가능한 크기를 초과했습니다. 직접 저장하세요.</translation>
+    </message>
 </context>
 <context>
     <name>Themes</name>
@@ -884,6 +896,10 @@ int main() {
     <message>
         <source>原文已变化，请重新发起改写。</source>
         <translation>원문이 변경되었습니다. 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>发送内容或模型已变化，请重新预览后再发送。</source>
+        <translation>보낼 내용이나 모델이 변경되었습니다. 전송 전에 다시 미리 보세요.</translation>
     </message>
 </context>
 <context>
@@ -2701,6 +2717,82 @@ int main() {
         <source>段落样式</source>
         <translation>문단 스타일</translation>
     </message>
+    <message>
+        <source>以 UTF-8 保存</source>
+        <translation>UTF-8로 저장</translation>
+    </message>
+    <message>
+        <source>全选匹配的标签页</source>
+        <translation>일치하는 탭 모두 선택</translation>
+    </message>
+    <message>
+        <source>取消多选</source>
+        <translation>다중 선택 해제</translation>
+    </message>
+    <message>
+        <source>同名文稿，请补全路径</source>
+        <translation>이름이 같은 문서가 있습니다. 경로를 지정하세요</translation>
+    </message>
+    <message>
+        <source>文件内容已变化，请重新搜索</source>
+        <translation>파일 내용이 변경되었습니다. 다시 검색하세요</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>%1행</translation>
+    </message>
+    <message>
+        <source>%1 分钟</source>
+        <translation>%1분</translation>
+    </message>
+    <message>
+        <source>全文</source>
+        <translation>전체</translation>
+    </message>
+    <message>
+        <source>复制统计</source>
+        <translation>통계 복사</translation>
+    </message>
+    <message>
+        <source>字符（不含空白）</source>
+        <translation>글자 수(공백 제외)</translation>
+    </message>
+    <message>
+        <source>字符（含空白）</source>
+        <translation>글자 수(공백 포함)</translation>
+    </message>
+    <message>
+        <source>字词</source>
+        <translation>단어 수</translation>
+    </message>
+    <message>
+        <source>文稿统计</source>
+        <translation>문서 통계</translation>
+    </message>
+    <message>
+        <source>段落</source>
+        <translation>문단 수</translation>
+    </message>
+    <message>
+        <source>行数</source>
+        <translation>줄 수</translation>
+    </message>
+    <message>
+        <source>跳转到行和列</source>
+        <translation>줄과 열로 이동</translation>
+    </message>
+    <message>
+        <source>选区</source>
+        <translation>선택 영역</translation>
+    </message>
+    <message>
+        <source>预计阅读</source>
+        <translation>예상 읽기 시간</translation>
+    </message>
+    <message>
+        <source>此文件不支持按行跳转</source>
+        <translation>이 파일은 줄 이동을 지원하지 않습니다</translation>
+    </message>
 </context>
 <context>
     <name>inkk::MarkdownEditor</name>
@@ -2828,6 +2920,10 @@ int main() {
         <source>粘贴内容过大</source>
         <translation>붙여넣을 내용이 너무 큽니다</translation>
     </message>
+    <message>
+        <source>表格最多支持 %1 行、%2 列。</source>
+        <translation>표는 최대 %1행, %2열까지 지원합니다.</translation>
+    </message>
 </context>
 <context>
     <name>inkk::MarkdownPreview</name>
@@ -2952,6 +3048,10 @@ int main() {
         <source>请缩小范围</source>
         <translation>검색 범위를 줄이세요</translation>
     </message>
+    <message>
+        <source>查找中…</source>
+        <translation>찾는 중…</translation>
+    </message>
 </context>
 <context>
     <name>inkk::FontPicker</name>
@@ -3016,6 +3116,10 @@ int main() {
     <message>
         <source>%1 同时分配给「%2」和「%3」。</source>
         <translation>%1이 ‘%2’ 및 ‘%3’에 모두 지정되어 있습니다.</translation>
+    </message>
+    <message>
+        <source>恢复此项默认快捷键</source>
+        <translation>이 단축키를 기본값으로 복원</translation>
     </message>
 </context>
 <context>
@@ -3172,6 +3276,61 @@ int main() {
     <message>
         <source>1 个项目</source>
         <translation>항목 1개</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::CommandPalette</name>
+    <message>
+        <source>%1 项</source>
+        <translation>%1개</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>命令</source>
+        <translation>명령</translation>
+    </message>
+    <message>
+        <source>快速打开</source>
+        <translation>빠른 열기</translation>
+    </message>
+    <message>
+        <source>搜索中…</source>
+        <translation>검색 중…</translation>
+    </message>
+    <message>
+        <source>搜索命令或快捷键</source>
+        <translation>명령 또는 단축키 검색</translation>
+    </message>
+    <message>
+        <source>搜索工作区正文</source>
+        <translation>작업 공간 본문 검색</translation>
+    </message>
+    <message>
+        <source>搜索文件或命令，输入 :行号 跳转</source>
+        <translation>파일, 명령 검색 또는 :줄 번호로 이동</translation>
+    </message>
+    <message>
+        <source>正文</source>
+        <translation>본문</translation>
+    </message>
+    <message>
+        <source>没有匹配结果</source>
+        <translation>일치하는 결과 없음</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>%1행</translation>
+    </message>
+    <message>
+        <source>输入关键词，在已打开的文稿和工作区中查找</source>
+        <translation>키워드를 입력해 열린 문서와 작업 공간을 검색하세요</translation>
+    </message>
+    <message>
+        <source>清空搜索</source>
+        <translation>검색 지우기</translation>
     </message>
 </context>
 </TS>

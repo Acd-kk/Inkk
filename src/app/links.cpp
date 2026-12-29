@@ -24,7 +24,7 @@ enum { Path = Qt::UserRole, Position, Target=Qt::UserRole+7, Group, Phrase };
 enum LinkGroup { Incoming, Outgoing, Mentions };
 
 struct Related {
-    QList<Entry> files;
+    NoteLinks notes;
     Connections links;
 };
 } // namespace
@@ -138,7 +138,14 @@ void MainWindow::refreshLinks()
         const auto result=work->result();
         const auto &links=result.links;
         const int scroll=linkList->verticalScrollBar()->value();
-        const int selected=linkList->currentRow();
+        // A newly added backlink may push a different note into the same
+        // numbered row. Preserve the actual item, not its previous index.
+        const auto *selection=linkList->currentItem();
+        const auto selectedGroup=selection ? selection->data(Group).toInt() : -1;
+        const auto selectedOffset=selection ? selection->data(Position) : QVariant{};
+        const auto selectedPath=selection ? selection->data(Path).toString() : QString{};
+        const auto selectedTarget=selection ? selection->data(Target).toString() : QString{};
+        QListWidgetItem *restored=nullptr;
         linkList->setUpdatesEnabled(false);
         linkList->clear();
         const int itemHeight=linkList->fontMetrics().height()*2+15;
@@ -146,24 +153,30 @@ void MainWindow::refreshLinks()
             if (matches.isEmpty() && group!=Mentions) return;
             const auto count=QString::number(matches.size())+(matches.size()>=Connections::limit ? "+" : "");
             header(group==Mentions && foldedLinks.contains(group) ? tr("未链接提及") : title.arg(count),group);
+            if (selectedGroup==group && !selectedOffset.isValid()) restored=linkList->item(linkList->count()-1);
             if (foldedLinks.contains(group)) return;
             const bool incoming=group!=Outgoing;
             for (const auto &match : matches) {
-                const Entry *file=match.file<0 ? nullptr : &result.files.at(match.file);
-                QString label = file ? file->title : QUrl::fromPercentEncoding(match.target.toUtf8());
+                const Entry *file=match.file<0 ? nullptr : &result.notes.entries().at(match.file);
+                QString label = file ? result.notes.displayName(match.file) : QUrl::fromPercentEncoding(match.target.toUtf8());
                 if (!incoming && file && match.target.contains('#'))
                     label += "  ›  " + QUrl::fromPercentEncoding(match.target.section('#',1).toUtf8());
                 auto *item = new QListWidgetItem(label,linkList);
-                const auto detail = !file ? tr("未找到目标，定位到原文") : match.context;
+                const auto detail = match.ambiguous ? tr("同名文稿，请补全路径") :
+                                    !file ? tr("未找到目标，定位到原文") : match.context;
                 item->setData(ResultDelegate::Detail,detail);
                 item->setData(ResultDelegate::Context,true);
                 item->setData(Path,incoming && file ? file->path : QString());
                 item->setData(Position,match.position);
+                item->setData(Group,group);
                 if (group==Mentions) item->setData(Phrase,match.target);
                 if (!incoming && file) item->setData(Target,match.target);
                 item->setData(Qt::AccessibleTextRole,label+"  "+detail);
                 item->setToolTip(file ? file->relative : match.target);
                 item->setSizeHint({0,itemHeight});
+                if (selectedGroup==group && selectedOffset.isValid() && selectedOffset.toInt()==match.position &&
+                    item->data(Path).toString()==selectedPath && item->data(Target).toString()==selectedTarget)
+                    restored=item;
             }
         };
         group(tr("反向链接  %1"),links.incoming,Incoming);
@@ -174,8 +187,7 @@ void MainWindow::refreshLinks()
         }
         if (!active->path.isEmpty()) group(tr("未链接提及  %1"),links.mentions,Mentions);
         if (workspace.library().limited) header(tr("部分文件仅索引了名称"));
-        if (auto *item=linkList->item(selected); item && item->flags().testFlag(Qt::ItemIsSelectable))
-            linkList->setCurrentItem(item);
+        if (restored) linkList->setCurrentItem(restored);
         else if (linkList->hasFocus() && linkList->item(1) && linkList->item(1)->data(Position).isValid())
             linkList->setCurrentRow(1);
         linkList->verticalScrollBar()->setValue(scroll);
@@ -184,14 +196,16 @@ void MainWindow::refreshLinks()
     work->setFuture(QtConcurrent::run([snapshot=std::move(snapshot),mentions=!foldedLinks.contains(Mentions)]() mutable {
         snapshot.indexChanges();
         const auto &files=snapshot.library.files;
-        return Related{files,NoteLinks(files).connections(snapshot.current,mentions)};
+        Related result{NoteLinks(files),{}};
+        result.links=result.notes.connections(snapshot.current,mentions);
+        return result;
     }));
 }
 
 void MainWindow::followReference(QListWidgetItem *item)
 {
     if (!item) return;
-    if (item->data(Group).isValid()) {
+    if (item->data(Group).isValid() && item->data(ResultDelegate::Section).toBool()) {
         const int group=item->data(Group).toInt();
         if (!foldedLinks.remove(group)) foldedLinks.insert(group);
         refreshLinks();

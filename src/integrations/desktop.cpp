@@ -5,7 +5,10 @@
 #include "preview/markdownpreview.h"
 #include "documents/session.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QCollator>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -17,8 +20,20 @@
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
 #include <QToolButton>
+#include <algorithm>
 
 namespace inkk {
+
+namespace {
+void activate(QWidget *window)
+{
+    // showNormal() would also drop the maximized/full-screen state.
+    if (window->isMinimized()) window->setWindowState(window->windowState() & ~Qt::WindowMinimized);
+    window->show();
+    window->raise();
+    window->activateWindow();
+}
+}
 
 QuickLook::QuickLook(QWidget *parent) : QDialog(parent)
 {
@@ -61,6 +76,10 @@ QuickLook::QuickLook(QWidget *parent) : QDialog(parent)
     new QShortcut(Qt::Key_Up,this,previous,&QToolButton::click);
     new QShortcut(Qt::Key_Down,this,next,&QToolButton::click);
     for (const int direction : {-1,1}) {
+        new QShortcut(direction<0 ? Qt::Key_Home : Qt::Key_End,this,[this,direction] {
+            preview->verticalScrollBar()->triggerAction(direction<0
+                ? QAbstractSlider::SliderToMinimum : QAbstractSlider::SliderToMaximum);
+        });
         new QShortcut(direction<0 ? Qt::Key_PageUp : Qt::Key_PageDown,this,[this,direction] {
             if (preview->fileContent().paged()) preview->filePage(direction);
             else preview->verticalScrollBar()->triggerAction(direction<0
@@ -69,8 +88,22 @@ QuickLook::QuickLook(QWidget *parent) : QDialog(parent)
     }
     new QShortcut(Qt::Key_Space,this,this,&QDialog::reject);
     new QShortcut(Qt::Key_Return,this,open,&QPushButton::click);
+    new QShortcut(Qt::Key_Enter,this,open,&QPushButton::click);
     const auto area=screen()->availableGeometry();
     resize(QSize(860,770).boundedTo(area.size()-QSize(80,85)));
+}
+
+void QuickLook::resizeEvent(QResizeEvent *event)
+{
+    QDialog::resizeEvent(event);
+    updateName();
+}
+
+void QuickLook::updateName()
+{
+    const auto full=QFileInfo(current).fileName();
+    name->setAccessibleName(full);
+    name->setText(name->fontMetrics().elidedText(full,Qt::ElideMiddle,name->contentsRect().width()));
 }
 
 bool QuickLook::load(const QString &path)
@@ -82,11 +115,11 @@ bool QuickLook::load(const QString &path)
     const bool text=readFile(path,file,err);
     current = info.absoluteFilePath();
     setWindowTitle(tr("快速预览 · %1").arg(info.fileName()));
-    name->setText(info.fileName());
+    updateName();
     name->setToolTip(current);
     if (text) preview->display(file.text,info.absolutePath(),style,Resolve::Background,
                                isMarkdown(path) ? QString() : textLanguage(path));
-    else preview->displayFile(current,style);
+    else preview->displayFile(current,style,0,0,0,0,true);
     preview->moveCursor(QTextCursor::Start);
     preview->verticalScrollBar()->setValue(0);
     return true;
@@ -94,6 +127,24 @@ bool QuickLook::load(const QString &path)
 
 void QuickLook::step(int direction)
 {
+    // Don't enumerate the entire folder just to show one document. Rebuild
+    // the list on first navigation and when files are added or removed.
+    const auto folder=QFileInfo(current).absoluteDir();
+    const auto stamp=QFileInfo(folder.absolutePath()).lastModified().toMSecsSinceEpoch();
+    if (siblings.isEmpty() || folderStamp!=stamp) {
+        folderStamp=stamp;
+        siblings=folder.entryList(QDir::Files|QDir::NoSymLinks|QDir::Readable,QDir::Unsorted);
+        const auto file=QFileInfo(current).fileName();
+        if (!siblings.contains(file)) siblings.append(file);
+        QCollator collator;
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        collator.setNumericMode(true);
+        std::sort(siblings.begin(),siblings.end(),[&](const auto &left,const auto &right){
+            const int order=collator.compare(left,right);
+            return order==0 ? left<right : order<0;
+        });
+        for (auto &entry:siblings) entry=folder.absoluteFilePath(entry);
+    }
     const int index = siblings.indexOf(current);
     if (index<0 || siblings.size()<2) return;
     for (int i=1;i<siblings.size();++i) {
@@ -108,13 +159,7 @@ bool QuickLook::openDocument(const QString &path,const WritingStyle &appearance)
     applyTheme(this,style.colors);
     if (!load(path)) return false;
     siblings.clear();
-    const auto files = QFileInfo(current).absoluteDir().entryInfoList(QDir::Files|QDir::NoSymLinks,
-                                                                       QDir::Name|QDir::IgnoreCase);
-    for (const auto &file : files)
-        siblings.append(file.absoluteFilePath());
-    show();
-    raise();
-    activateWindow();
+    activate(this);
     return true;
 }
 
@@ -124,9 +169,14 @@ Desktop::Desktop(QWidget *widget) : QObject(widget), owner(widget), tray(new QSy
     tray->setToolTip("Inkk");
     auto *menu = new TrayMenu(tray,widget);
     menu->addAction(tr("显示 Inkk"),this,&Desktop::showWindow);
-    menu->addAction(tr("新建文稿"),this,[this]{showWindow();emit newRequested();});
+    auto *create=menu->addAction(tr("新建文稿"),this,[this]{showWindow();emit newRequested();});
     menu->addSeparator();
-    menu->addAction(tr("退出 Inkk"),this,&Desktop::exitRequested);
+    auto *quit=menu->addAction(tr("退出 Inkk"),this,&Desktop::exitRequested);
+    connect(menu,&QMenu::aboutToShow,this,[create,quit]{
+        const bool ready=!QApplication::activeModalWidget();
+        create->setEnabled(ready);
+        quit->setEnabled(ready);
+    });
     tray->setContextMenu(menu);
     connect(tray,&QSystemTrayIcon::activated,this,[this](auto reason) {
         if (reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick) showWindow();
@@ -136,10 +186,9 @@ Desktop::Desktop(QWidget *widget) : QObject(widget), owner(widget), tray(new QSy
 
 void Desktop::showWindow()
 {
-    if (owner->isMinimized()) owner->showNormal();
-    else owner->show();
-    owner->raise();
-    owner->activateWindow();
+    activate(owner);
+    if (auto *dialog=QApplication::activeModalWidget();dialog && owner->isAncestorOf(dialog))
+        activate(dialog);
 }
 
 void Desktop::configure(bool enabled,bool peek)

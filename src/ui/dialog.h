@@ -5,6 +5,7 @@
 
 class QHBoxLayout;
 class QLabel;
+class QListView;
 class QListWidget;
 class QProgressBar;
 class QPushButton;
@@ -35,7 +36,7 @@ public:
     QListWidget *addChecklist(const QString &name);
     void setError(const QString &message);
     void adjustToContent();
-    void setPanelSize(QSize size,QListWidget *rows = nullptr);
+    void setPanelSize(QSize size,QListView *rows = nullptr);
     void placeAtCursor(QTextEdit *editor);
     QProgressBar *addProgress(bool determinate = false);
     QPushButton *addButton(Role role, const QString &label = {});

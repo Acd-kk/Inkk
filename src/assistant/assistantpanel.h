@@ -26,6 +26,7 @@ class MarkdownEditor;
 struct Attachment {
     QString name, text;
     bool opened = false;
+    bool inWorkspace = true;
 };
 
 struct Revision {
@@ -39,6 +40,7 @@ struct Revision {
     int lineOffset() const { return int(QStringView(snapshot).left(start).count('\n')); }
     bool matches(MarkdownEditor *editor) const;
     void compare(const QString &draft);
+    void compareRewrite(QString draft);
     bool compareEdits(const QString &json);
     QString numbered() const;
     bool apply(MarkdownEditor *editor,const QList<Change> &selected) const;
@@ -57,6 +59,7 @@ public:
     void configure();
     bool reviewing() const;
 protected:
+    void hideEvent(QHideEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 signals:
     void closeRequested();
@@ -64,7 +67,10 @@ signals:
     void applied();
 private:
     void fitConversation();
-    Revision selection() const;
+    Revision selection(int range) const;
+    void compare(Revision original,const QString &draft);
+    void refreshService();
+    QByteArray fingerprint(const ChatConfig &config,const QJsonArray &messages) const;
     void syncState();
     void chooseScope();
     bool editIntent() const;
@@ -101,6 +107,8 @@ private:
     bool lineEdits = false;
     bool scopePinned = false;
     bool modelConfigured = false;
+    QString serviceKey,serviceLabel;
+    QByteArray previewDigest;
 
     QStackedWidget *stack;
     QComboBox *scope, *intent;

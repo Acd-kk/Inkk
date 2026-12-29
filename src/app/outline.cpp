@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "editor/markdowneditor.h"
 #include "ui/dialog.h"
 #include "ui/resultdelegate.h"
 
@@ -7,8 +8,11 @@
 #include <QListWidget>
 #include <QScreen>
 #include <QShortcut>
+#include <QTextBlock>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <utility>
 
 namespace inkk {
 
@@ -52,41 +56,64 @@ void MainWindow::quickOutline()
     auto *query=new QLineEdit;
     query->setObjectName("headingSearch");
     query->setPlaceholderText(tr("搜索本文标题"));
+    query->setAccessibleName(query->placeholderText());
     query->setClearButtonEnabled(true);
     auto *list=new QListWidget;
     list->setObjectName("headingResults");
     list->setAccessibleName(action["outline"]->text());
+    list->setItemDelegate(new ResultDelegate(style.colors,list));
+    list->setUniformItemSizes(true);
+    list->setMouseTracking(true);
     list->setFocusPolicy(Qt::NoFocus);
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setTextElideMode(Qt::ElideRight);
     list->viewport()->setCursor(Qt::PointingHandCursor);
     const int rowHeight=qMax(33,list->fontMetrics().height()+11);
-    const int current=qMax(0,outline->currentRow());
+    const int current=outline->currentRow();
+    struct Section {QString label,location; int depth,row;};
+    QList<Section> sections;
+    for (int row=0;row<headingOffsets.size();++row) {
+        const auto *heading=outline->item(row);
+        if (!heading) continue;
+        const auto level=qBound(1,heading->data(Qt::UserRole+1).toInt(),6);
+        const int line=active && !active->previewOnly ?
+            editor->document()->findBlock(headingOffsets.at(row)).blockNumber()+1 : 0;
+        const auto where=line>0 ? tr("第 %1 行").arg(line) : QString("H%1").arg(level);
+        sections.append({heading->text(),where,level-1,row});
+    }
     column->addWidget(query);
     column->addWidget(list,1);
     auto refresh=[&] {
         list->clear();
         const auto text=query->text().trimmed();
-        for (int row=0;row<headingOffsets.size();++row) {
-            const auto *heading=outline->item(row);
-            if (!heading || fuzzyMatch(heading->text(),text)<0) continue;
-            const int depth=qBound(0,heading->data(Qt::UserRole+1).toInt()-1,5);
-            auto *item=new QListWidgetItem(QString(depth,QChar(0x2003))+heading->text(),list);
+        QList<QPair<int,int>> matches;
+        matches.reserve(sections.size());
+        for (int i=0;i<sections.size();++i) {
+            const auto &section=sections.at(i);
+            const int score=fuzzyMatch(section.label,text);
+            if (score<0) continue;
+            const bool exact=section.label.compare(text,Qt::CaseInsensitive)==0;
+            matches.append({exact ? -1 : score,i});
+        }
+        if (!text.isEmpty()) std::sort(matches.begin(),matches.end());
+        for (const auto &match:std::as_const(matches)) {
+            const auto &section=sections.at(match.second);
+            const auto label=QString(section.depth,QChar(0x2002))+section.label;
+            auto *item=new QListWidgetItem(label,list);
             item->setSizeHint({0,rowHeight});
-            item->setData(Qt::UserRole,row);
-            item->setData(Qt::AccessibleTextRole,heading->text());
-            if (row==current) {
-                auto font=list->font();
-                font.setWeight(QFont::DemiBold);
-                item->setFont(font);
-                item->setForeground(style.colors.accent);
-            }
+            item->setData(Qt::UserRole,section.row);
+            item->setData(ResultDelegate::Compact,true);
+            item->setData(ResultDelegate::Detail,section.location);
+            item->setData(ResultDelegate::Pattern,text);
+            item->setData(ResultDelegate::Highlight,-1);
+            item->setData(Qt::AccessibleTextRole,section.label+"  "+section.location);
+            item->setToolTip(section.label+"  ·  "+section.location);
         }
         if (!list->count()) {
             auto *item=new QListWidgetItem(tr("没有匹配结果"),list);
             item->setFlags(Qt::NoItemFlags);
             item->setSizeHint({0,rowHeight});
-        } else list->setCurrentRow(text.isEmpty() ? qMin(current,list->count()-1) : 0);
+        } else list->setCurrentRow(text.isEmpty() ? qBound(0,current,list->count()-1) : 0);
     };
     connect(query,&QLineEdit::textChanged,&box,refresh);
     auto accept=[&] {
@@ -95,10 +122,15 @@ void MainWindow::quickOutline()
     };
     connect(query,&QLineEdit::returnPressed,&box,accept);
     connect(list,&QListWidget::itemClicked,&box,accept);
-    for (auto key : {Qt::Key_Up,Qt::Key_Down})
+    for (auto key : {Qt::Key_Up,Qt::Key_Down,Qt::Key_PageUp,Qt::Key_PageDown})
         new QShortcut(key,&box,[&,key]{
             const int n=list->count();
-            if (n>0) list->setCurrentRow((list->currentRow()+n+(key==Qt::Key_Up ? -1 : 1))%n);
+            if (n<1 || !list->item(0)->data(Qt::UserRole).isValid()) return;
+            const int dir=key==Qt::Key_Up || key==Qt::Key_PageUp ? -1 : 1;
+            const int page=qMax(1,list->viewport()->height()/rowHeight);
+            if (key==Qt::Key_PageUp || key==Qt::Key_PageDown)
+                list->setCurrentRow(qBound(0,list->currentRow()+dir*page,n-1));
+            else list->setCurrentRow((list->currentRow()+n+dir)%n);
         });
     refresh();
     box.setPanelSize({qMin(390,width()-50),qMin(height()-112,77+qMin(10,list->count())*rowHeight)},list);
@@ -108,8 +140,8 @@ void MainWindow::quickOutline()
                                                 -box.height()+Dialog::Shadow-4));
     } else origin+=QPoint((width()-box.width())/2,(height()-box.height())/3);
     const auto screenBounds=screen()->availableGeometry();
-    box.move(qBound(screenBounds.left(),origin.x(),screenBounds.right()-box.width()+1),
-             qBound(screenBounds.top(),origin.y(),screenBounds.bottom()-box.height()+1));
+    box.move(qBound(screenBounds.left(),origin.x(),qMax(screenBounds.left(),screenBounds.right()-box.width()+1)),
+             qBound(screenBounds.top(),origin.y(),qMax(screenBounds.top(),screenBounds.bottom()-box.height()+1)));
     query->setFocus();
     if (list->currentItem()) list->scrollToItem(list->currentItem(),QAbstractItemView::PositionAtCenter);
     if (box.exec()==QDialog::Accepted && list->currentItem())

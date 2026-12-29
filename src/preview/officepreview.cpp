@@ -116,10 +116,26 @@ QString equation(const QDomElement &node)
     }
     if (name.endsWith("Pr")) return {};
     const auto group=[&](const QString &key) {return "{"+equation(node.firstChildElement(key))+"}";};
-    if (name=="f") return "\\dfrac"+group("num")+group("den");
+    if (name=="f") {
+        const auto type=valueOf(node.firstChildElement("fPr"),"type");
+        if (type=="noBar") return "{"+group("num")+"\\atop "+group("den")+"}";
+        return "\\dfrac"+group("num")+group("den");
+    }
     if (name=="sSup") return group("e")+"^"+group("sup");
     if (name=="sSub") return group("e")+"_"+group("sub");
     if (name=="sSubSup") return group("e")+"_"+group("sub")+"^"+group("sup");
+    if (name=="limLow" || name=="limUpp")
+        return group("e")+(name=="limLow" ? "_" : "^")+group("lim");
+    if (name=="m") {
+        QStringList rows;
+        for (auto row=node.firstChildElement("mr");!row.isNull();row=row.nextSiblingElement("mr")) {
+            QStringList cells;
+            for (auto cell=row.firstChildElement("e");!cell.isNull();cell=cell.nextSiblingElement("e"))
+                cells.append(equation(cell));
+            rows.append(cells.join(" & "));
+        }
+        return "\\begin{matrix}"+rows.join(" \\\\ ")+"\\end{matrix}";
+    }
     if (name=="rad") {
         const auto degree=equation(node.firstChildElement("deg"));
         return "\\sqrt"+(degree.isEmpty()?QString():"["+degree+"]")+group("e");
@@ -146,6 +162,9 @@ class OfficeReader {
     QHash<QString,int> headings;
     QHash<QString,QString> pictures;
     QHash<QString,QString> resources;
+    struct Counter { qint64 start=1,next=1; };
+    using Levels=QHash<int,Counter>;
+    QHash<QString,Levels> numbering;
     qint64 imageBudget=48*1024*1024;
     int count=0, equations=0;
     bool clipped=false;
@@ -235,6 +254,47 @@ class OfficeReader {
         return qMin(6,re.match(title).captured(1).toInt());
     }
 
+    void readNumbering()
+    {
+        const auto root=rootOf(zip.part("word/numbering.xml",2*1024*1024));
+        QHash<QString,Levels> definitions;
+        for (auto def=root.firstChildElement("abstractNum");!def.isNull();def=def.nextSiblingElement("abstractNum")) {
+            auto &levels=definitions[attr(def,"abstractNumId")];
+            for (auto lvl=def.firstChildElement("lvl");!lvl.isNull();lvl=lvl.nextSiblingElement("lvl")) {
+                const auto level=attr(lvl,"ilvl").toInt();
+                if (level<0 || level>8 || valueOf(lvl,"numFmt")!="decimal") continue;
+                bool ok=false;
+                const int start=valueOf(lvl,"start").toInt(&ok);
+                levels.insert(level,ok ? Counter{start,start} : Counter{});
+            }
+        }
+        for (auto num=root.firstChildElement("num");!num.isNull();num=num.nextSiblingElement("num")) {
+            auto levels=definitions.value(valueOf(num,"abstractNumId"));
+            if (levels.isEmpty()) continue;
+            for (auto over=num.firstChildElement("lvlOverride");!over.isNull();over=over.nextSiblingElement("lvlOverride")) {
+                const int level=attr(over,"ilvl").toInt();
+                bool ok=false;
+                const int start=valueOf(over,"startOverride").toInt(&ok);
+                if (ok && levels.contains(level)) levels[level]={start,start};
+            }
+            numbering.insert(attr(num,"numId"),levels);
+        }
+    }
+
+    QString listMarker(const QDomElement &prop)
+    {
+        const auto id=valueOf(prop,"numId");
+        if (id=="0") return {};
+        auto list=numbering.find(id);
+        const int level=valueOf(prop,"ilvl").toInt();
+        if (list==numbering.end()) return "•&nbsp; ";
+        // A bullet parent also restarts its numbered children.
+        for (auto it=list->begin();it!=list->end();++it)
+            if (it.key()>level) it->next=it->start;
+        if (!list->contains(level)) return "•&nbsp; ";
+        return QString::number((*list)[level].next++)+".&nbsp; ";
+    }
+
     QString paragraph(const QDomElement &p)
     {
         const auto prop=p.firstChildElement("pPr");
@@ -246,8 +306,10 @@ class OfficeReader {
         const auto side=valueOf(prop,"jc");
         const auto alignment=side=="center" || side=="right" ? " align=\""+side+"\"" : QString();
         auto body=inlineContent(p);
+        // Word counts empty items and runs containing only unsupported media.
+        const auto list=prop.firstChildElement("numPr");
+        if (!list.isNull()) body=listMarker(list)+body;
         if (body.isEmpty()) return "<p>&nbsp;</p>";
-        if (!prop.firstChildElement("numPr").isNull()) body="•&nbsp; "+body;
         return "<"+tag+alignment+">"+body+"</"+tag+">";
     }
 
@@ -295,6 +357,7 @@ class OfficeReader {
             if (!outline.isEmpty() && outline.toInt()<6) level=outline.toInt()+1;
             if (level) headings.insert(attr(el,"styleId"),level);
         }
+        readNumbering();
         readRelationships("word","document.xml");
         wordBlocks(body);
     }

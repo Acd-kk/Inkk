@@ -73,9 +73,9 @@ public:
                 r.marks |= 1u << uint(m.mark);
                 if (m.mark == Mark::Link || m.mark == Mark::Wiki) {
                     r.link = safeUrl(m.target);
+                    if (m.mark==Mark::Link) r.text=unescapeLinkLabel(r.text);
                     if (r.link.startsWith('#')) localLinks=true;
                 }
-                if (m.mark == Mark::Footnote) r.link = "#fn-"+slug(m.target);
             }
             result.append(r);
             next = until;
@@ -95,6 +95,7 @@ public:
             if (span.mark == Mark::Math || span.mark == Mark::Image) {
                 auto visible = text.mid(span.innerStart,span.innerEnd-span.innerStart);
                 const bool math = span.mark == Mark::Math;
+                if (!math) visible=unescapeLinkLabel(visible);
                 const int id = asset(math ? FigureType::InlineMath : FigureType::Image,math ? visible : span.target);
                 if (visible.isEmpty()) visible = QObject::tr("[图片]");
                 result.append({visible,{},1u << uint(span.mark),id});
@@ -111,14 +112,19 @@ public:
 
     void fillTable(Section &s,const TableData &table)
     {
+        static const QRegularExpression lineBreak(R"(<br\s*/?>)",QRegularExpression::CaseInsensitiveOption);
         s.alignments=table.alignment;
         for (const auto &row:table.rows) {
             QList<QList<Run>> cells;
             cells.reserve(row.size());
-            for (auto cell:row) {
-                cell.replace("<br>","\n",Qt::CaseInsensitive).replace("<br/>","\n",Qt::CaseInsensitive)
-                    .replace("<br />","\n",Qt::CaseInsensitive);
-                cells.append(runs(cell));
+            for (const auto &cell:row) {
+                auto content=runs(cell);
+                // Only convert visible prose. A literal <br> in a code sample,
+                // formula or URL is part of the value, not a cell line break.
+                if (cell.contains('<'))
+                    for (auto &run:content)
+                        if (!run.has(Mark::Code) && run.figure<0) run.text.replace(lineBreak,"\n");
+                cells.append(std::move(content));
             }
             s.cells.append(std::move(cells));
         }
@@ -164,6 +170,7 @@ Publication compose(const QString &source,const QString &directory,const Writing
     const auto m = Manuscript::parse(source);
     QHash<QString,int> ids;
     QHash<QString,QString> titles;
+    bool hasFootnotes = false;
     bool spaced = false;
     for (const auto &block : m.blocks) {
         if (block.kind == Kind::Blank) {
@@ -177,12 +184,14 @@ Publication compose(const QString &source,const QString &directory,const Writing
         if (block.kind == Kind::Number) s.block.info=QString::number(block.ordinal)+".";
         if (block.kind == Kind::Heading) {
             const auto text = withoutMarkup(s.text);
-            s.id=headingId(text,ids);
-            const auto name=text.toCaseFolded();
-            if (!titles.contains(name)) titles.insert(name,s.id);
-            if (c.book.title.isEmpty()) c.book.title = text;
+            if (!text.isEmpty()) {
+                s.id=headingId(text,ids);
+                const auto name=text.toCaseFolded();
+                if (!titles.contains(name)) titles.insert(name,s.id);
+                if (c.book.title.isEmpty()) c.book.title = text;
+            }
         }
-        if (block.kind == Kind::Footnote) s.id = "fn-"+slug(block.info);
+        if (block.kind == Kind::Footnote) hasFootnotes=true;
         if (block.kind == Kind::Table) {
             c.fillTable(s,m.table(block));
         } else if (block.figure() && block.closed) {
@@ -200,10 +209,27 @@ Publication compose(const QString &source,const QString &directory,const Writing
     }
     // A link can precede its heading. Resolve the human-readable fragment to
     // the actual bookmark once all heading IDs, including duplicates, exist.
-    if (c.localLinks) {
+    if (c.localLinks || hasFootnotes) {
+        // Footnotes share the HTML/Word bookmark namespace with headings.
+        // Give headings their normal IDs first, even when the note precedes them.
+        QHash<QString,QString> notes;
+        if (hasFootnotes) {
+            for (auto &part : parts) {
+                if (part.block.kind!=Kind::Footnote) continue;
+                part.id=headingId("fn-"+part.block.info,ids);
+                const auto label=part.block.info.toCaseFolded();
+                if (!notes.contains(label)) notes.insert(label,part.id);
+            }
+        }
         auto resolve=[&](QList<Run> &runs) {
             for (auto &run : runs) {
-                if (!run.link.startsWith('#') || run.has(Mark::Footnote)) continue;
+                if (run.has(Mark::Footnote)) {
+                    // A guessed slug could refer to an unrelated heading or note.
+                    const auto note=notes.value(run.text.toCaseFolded());
+                    if (!note.isEmpty()) run.link=safeUrl("#"+note);
+                    continue;
+                }
+                if (!run.link.startsWith('#')) continue;
                 const auto name=QUrl(run.link).fragment(QUrl::FullyDecoded).trimmed();
                 if (name.isEmpty()) continue;
                 auto id=titles.value(name.toCaseFolded());

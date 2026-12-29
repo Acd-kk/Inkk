@@ -5,14 +5,19 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QLineEdit>
+#include <QListView>
+#include <QMenu>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
 #include <QThreadPool>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QWindow>
 
@@ -29,6 +34,29 @@ class FoldersTest final : public QObject
     QTreeWidgetItem *find(const QString &name) const
     {
         return tree->findItems(name,Qt::MatchRecursive|Qt::MatchExactly).value(0);
+    }
+
+    template<class Check>
+    void checkPalette(const QString &key,Check check)
+    {
+        auto *action=window->findChild<QAction *>("action."+key);
+        QVERIFY(action && action->isEnabled());
+        QObject guard;
+        bool opened=false;
+        QTimer::singleShot(0,&guard,[&] {
+            auto *box=window->findChild<QDialog *>("commandPalette");
+            if (!box) {
+                if (auto *popup=QApplication::activePopupWidget()) popup->close();
+                QFAIL("Command palette did not open");
+            }
+            auto *query=box->findChild<QLineEdit *>("commandSearch");
+            auto *list=box->findChild<QListView *>("commandResults");
+            opened=query && list;
+            if (opened) check(query,list->model());
+            box->reject();
+        });
+        action->trigger();
+        QVERIFY(opened);
     }
 
     QPoint at(QTreeWidgetItem *item, int x) const
@@ -301,6 +329,266 @@ private slots:
         QTRY_VERIFY(find(name));
         QVERIFY(find("preview")->isExpanded());
         window.reset();
+    }
+
+    void refreshWhilePressingFile()
+    {
+        auto *index=window->findChild<WorkspaceIndex *>();
+        QVERIFY(index);
+        find("preview")->setExpanded(true);
+        auto *handle=window->windowHandle();
+        const auto pos=at(find("filepreview.h"),42);
+        QSignalSpy refreshed(index,&WorkspaceIndex::changed);
+        QTest::mousePress(handle,Qt::LeftButton,{},pos);
+        QTemporaryFile added(root.filePath("added-XXXXXX.md"));
+        QVERIFY(added.open());
+        const auto name=QFileInfo(added.fileName()).fileName();
+        added.close();
+        index->refresh();
+        QTRY_VERIFY(refreshed.count());
+        QVERIFY(!find(name));
+        QTest::mouseRelease(handle,Qt::LeftButton,{},pos);
+        QTRY_VERIFY(find(name));
+        QTRY_VERIFY(window->findChild<MarkdownEditor *>()->isVisible());
+        QVERIFY(tree->currentItem());
+        QCOMPARE(tree->currentItem()->text(0),"filepreview.h");
+        window.reset();
+    }
+
+    void reuseTreeOnBodyChange()
+    {
+        QTemporaryDir area;
+        QVERIFY(area.isValid());
+        QFile note(area.filePath("note.md"));
+        QVERIFY(note.open(QIODevice::WriteOnly));
+        note.write("# Original");
+        note.close();
+        QVERIFY(window->openPath(area.path()));
+        QTRY_VERIFY(find("note.md"));
+        auto *index=window->findChild<WorkspaceIndex *>();
+        QVERIFY(index);
+        const QPersistentModelIndex row(tree->model()->index(0,0));
+        QCOMPARE(row.data().toString(),"note.md");
+        QSignalSpy resets(tree->model(),&QAbstractItemModel::modelReset);
+        QVERIFY(note.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        note.write("# Rewritten");
+        note.close();
+        index->fileChanged(note.fileName());
+        QTRY_COMPARE(index->library().files.value(0).title,"Rewritten");
+        QCOMPARE(resets.count(),0);
+        QVERIFY(row.isValid());
+
+        // An exact-case change must still repaint both the name and path,
+        // including on case-insensitive filesystems.
+        QVERIFY(note.rename(area.filePath("intermediate.md")));
+        QVERIFY(note.rename(area.filePath("Note.md")));
+        index->refresh();
+        QTRY_COMPARE(tree->model()->index(0,0).data().toString(),"Note.md");
+        QCOMPARE(tree->model()->index(0,0).data(Qt::UserRole+1).toString(),area.filePath("Note.md"));
+        QVERIFY(note.remove());
+        index->refresh();
+        QTRY_COMPARE(tree->topLevelItemCount(),0);
+        window.reset();
+    }
+
+    void preserveDeferredTreeOnContentChange()
+    {
+        auto *index=window->findChild<WorkspaceIndex *>();
+        QVERIFY(index);
+        find("node_modules")->setExpanded(true);
+        QTRY_VERIFY(find("tools"));
+        find("tools")->setExpanded(true);
+        QTRY_VERIFY(find("index.js"));
+        tree->setFocus();
+        tree->setCurrentItem(find("index.js"));
+        const QPersistentModelIndex selected=tree->currentIndex();
+        QSignalSpy resets(tree->model(),&QAbstractItemModel::modelReset);
+        QSignalSpy refreshed(index,&WorkspaceIndex::changed);
+        index->fileChanged(root.filePath("render/pdf/test.md"));
+        QTRY_VERIFY(refreshed.count());
+        QCOMPARE(resets.count(),0);
+        QVERIFY(selected.isValid());
+        QCOMPARE(tree->currentItem(),find("index.js"));
+        QVERIFY(find("tools")->isExpanded());
+    }
+
+    void quickOpenDuringDeferredLoad()
+    {
+        find("node_modules")->setExpanded(true);
+        QTRY_VERIFY(find("tools"));
+        QVERIFY(!find("index.js"));
+        checkPalette("quick",[&](QLineEdit *query,QAbstractItemModel *results) {
+            query->setText("node_modules/tools/index.js");
+            QCOMPARE(results->rowCount(),0);
+            find("tools")->setExpanded(true);
+            QTRY_VERIFY(find("index.js"));
+            QTRY_COMPARE(results->rowCount(),1);
+            QCOMPARE(results->index(0,0).data().toString(),"index.js");
+        });
+    }
+
+    void quickOpenUsesUnsavedHeading()
+    {
+        QVERIFY(window->openPath(root.filePath("render/pdf/test.md")));
+        auto *editor=window->findChild<MarkdownEditor *>();
+        QVERIFY(editor);
+        editor->selectAll();
+        editor->insertPlainText("```\n# 代码标题\n```\n\n# **未存标题**\n");
+        QVERIFY(editor->document()->isModified());
+        QVERIFY(window->openPath(root.filePath("preview/filepreview.h")));
+        checkPalette("quick",[](QLineEdit *query,QAbstractItemModel *results) {
+            query->setText("代码标题");
+            QCOMPARE(results->rowCount(),0);
+            query->setText("未存标题");
+            QCOMPARE(results->rowCount(),1);
+            QCOMPARE(results->index(0,0).data().toString(),"test.md");
+        });
+    }
+
+    void searchWhileEditingCell()
+    {
+        QVERIFY(window->openPath(root.filePath("render/pdf/test.md")));
+        auto *editor=window->findChild<MarkdownEditor *>();
+        QVERIFY(editor);
+        editor->load("| A | B |\n|---|---|\n|1|2|");
+        editor->editTable(0,{1,1});
+        auto *cell=editor->findChild<QLineEdit *>("cellInput");
+        QVERIFY(cell);
+        cell->setText("未存单元格");
+        checkPalette("fullSearch",[](QLineEdit *query,QAbstractItemModel *results) {
+            query->setText("未存单元格");
+            QCOMPARE(results->rowCount(),1);
+            QCOMPARE(results->index(0,0).data().toString(),"test.md");
+        });
+        QVERIFY(editor->source().contains("未存单元格"));
+    }
+
+#ifdef Q_OS_UNIX
+    void searchThroughWorkspaceAndFileLinks()
+    {
+        QTemporaryDir area;
+        QVERIFY(area.isValid());
+        QVERIFY(QDir(area.path()).mkdir("notes"));
+        QFile file(area.filePath("notes/original.md"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("old-disk-text");
+        file.close();
+        const auto folder=area.filePath("workspace");
+        const auto alias=area.filePath("alias.md");
+        QVERIFY(QFile::link(area.filePath("notes"),folder));
+        QVERIFY(QFile::link(file.fileName(),alias));
+        QVERIFY(window->openPath(folder));
+        QTRY_VERIFY(find("original.md"));
+        QVERIFY(window->openPath(alias));
+        auto *editor=window->findChild<MarkdownEditor *>();
+        QVERIFY(editor);
+        editor->selectAll();
+        editor->insertPlainText("live-tab-text");
+        checkPalette("fullSearch",[](QLineEdit *query,QAbstractItemModel *results) {
+            query->setText("old-disk-text");
+            QCOMPARE(results->rowCount(),0);
+            query->setText("live-tab-text");
+            QCOMPARE(results->rowCount(),1);
+            QCOMPARE(results->index(0,0).data().toString(),"alias.md");
+        });
+        window.reset();
+    }
+#endif
+
+    void refreshDeferredTree()
+    {
+        auto *index=window->findChild<WorkspaceIndex *>();
+        QVERIFY(index);
+        find("node_modules")->setExpanded(true);
+        QTRY_VERIFY(find("empty"));
+        find("empty")->setExpanded(true);
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QCoreApplication::processEvents();
+        QTemporaryFile added(root.filePath("node_modules/empty/test-XXXXXX.txt"));
+        QVERIFY(added.open());
+        const auto name=QFileInfo(added.fileName()).fileName();
+        added.close();
+        index->refresh();
+        QTRY_VERIFY(find(name));
+        QVERIFY(find("empty")->isExpanded());
+        QVERIFY(added.remove());
+        QSignalSpy refreshed(index,&WorkspaceIndex::changed);
+        index->refresh();
+        QTRY_VERIFY(refreshed.count());
+        QTRY_VERIFY(find("empty") && find("empty")->isExpanded() && !find(name));
+    }
+
+    void preserveSiblingsAcrossChanges()
+    {
+        QTemporaryDir area;
+        QVERIFY(area.isValid());
+        QVERIFY(QDir(area.path()).mkdir("sub"));
+        const auto create=[&](const QString &name) {
+            QFile file(area.filePath(name));
+            return file.open(QIODevice::WriteOnly);
+        };
+        for (int i=100;i<170;++i) QVERIFY(create(QString("sub/%1.txt").arg(i)));
+        QVERIFY(window->openPath(area.path()));
+        QTRY_VERIFY(find("150.txt"));
+        auto *index=window->findChild<WorkspaceIndex *>();
+        QVERIFY(index);
+        auto *folder=find("sub");
+        folder->setExpanded(true);
+        tree->setFocus();
+        tree->setCurrentItem(find("144.txt"));
+        tree->scrollToItem(tree->currentItem(),QAbstractItemView::PositionAtCenter);
+        const QPersistentModelIndex selected=tree->currentIndex();
+        const int y=tree->visualRect(selected).top();
+        QSignalSpy resets(tree->model(),&QAbstractItemModel::modelReset);
+        QVERIFY(create("sub/001.txt"));
+        QVERIFY(create("sub/002.txt"));
+        QVERIFY(create("root.txt"));
+        QVERIFY(QFile::rename(area.filePath("sub/101.txt"),area.filePath("sub/178.txt")));
+        index->refresh();
+        QTRY_VERIFY(find("178.txt") && find("root.txt") && find("002.txt"));
+        QCOMPARE(resets.count(),0);
+        QVERIFY(selected.isValid());
+        QCOMPARE(tree->currentItem(),find("144.txt"));
+        QVERIFY(folder->isExpanded());
+        QCOMPARE(folder->child(0)->text(0),"001.txt");
+        QCOMPARE(folder->child(1)->text(0),"002.txt");
+        QCOMPARE(folder->child(folder->childCount()-1)->text(0),"178.txt");
+        QCOMPARE(tree->topLevelItem(1)->text(0),"root.txt");
+        QTRY_COMPARE(tree->visualRect(selected).top(),y);
+
+        // Closing a popup after its file was removed must not change the
+        // selection or act on another file now occupying the old row.
+        bool removed=false;
+        QTimer::singleShot(0,this,[&] {
+            auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            removed=QFile::remove(area.filePath("sub/145.txt"));
+            connect(index,&WorkspaceIndex::changed,menu,[this,menu] {
+                if (!find("145.txt")) menu->close();
+            });
+            index->refresh();
+            QTimer::singleShot(5000,menu,&QMenu::close);
+        });
+        tree->customContextMenuRequested(tree->visualItemRect(find("145.txt")).center());
+        QVERIFY(removed);
+        QTRY_VERIFY(!find("145.txt"));
+        QCOMPARE(resets.count(),0);
+        QCOMPARE(tree->currentItem(),find("144.txt"));
+        window.reset();
+    }
+
+    void continuousNotifications()
+    {
+        WorkspaceIndex index(this);
+        index.open(root.path());
+        QTRY_VERIFY(!index.library().files.isEmpty());
+        QSignalSpy refreshed(&index,&WorkspaceIndex::changed);
+        QTimer changes;
+        connect(&changes,&QTimer::timeout,&index,&WorkspaceIndex::refresh);
+        changes.start(35);
+        // A trailing-edge debounce on its own would never run the scan.
+        QTRY_VERIFY_WITH_TIMEOUT(refreshed.count(),2500);
+        changes.stop();
     }
 
     void onlyFoldersToggle()

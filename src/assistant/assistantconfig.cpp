@@ -1,4 +1,5 @@
 #include "assistantpanel.h"
+#include "editor/markdowneditor.h"
 #include "documents/documentio.h"
 #include "integrations/vault.h"
 #include "ui/dialog.h"
@@ -125,8 +126,16 @@ void AssistantPanel::configure()
     });
     if (box.exec()==QDialog::Accepted) {
         const auto draft=prompt->toPlainText();
+        const auto pinnedScope=scopePinned ? scope->currentIndex() : -1;
+        refreshService();
         resetHistory();
         loadStyle();
+        // A model change clears conversation data, but must not broaden a
+        // deliberate "question only" choice when the draft is restored.
+        if (pinnedScope>=0) {
+            scopePinned=true;
+            scope->setCurrentIndex(pinnedScope);
+        }
         prompt->setPlainText(draft);
         syncState();
     }
@@ -191,7 +200,9 @@ void AssistantPanel::pickFiles()
         auto *it = new QListWidgetItem(entry.name+"    "+tr("%1 字符").arg(entry.text.size()),list);
         it->setSizeHint({0,qMax(36,list->fontMetrics().height()+12)});
         it->setToolTip(entry.text.left(250));
-        const bool checked = std::any_of(context.cbegin(),context.cend(),[&](const auto &e){return e.name==entry.name;});
+        const bool checked = std::any_of(context.cbegin(),context.cend(),[&](const auto &e){
+            return e.name==entry.name && e.inWorkspace==entry.inWorkspace && e.text==entry.text;
+        });
         it->setCheckState(checked?Qt::Checked:Qt::Unchecked);
     }
     connect(search,&QLineEdit::textChanged,&box,[=](const QString &q){
@@ -201,6 +212,7 @@ void AssistantPanel::pickFiles()
     box.acceptButton();
     box.resize(495,430);
     if (box.exec()!=QDialog::Accepted) return;
+    previewDigest.clear();
     context.clear();
     for (int i=0;i<list->count();++i)
         if (list->item(i)->checkState()==Qt::Checked) context.append(sources[i]);
@@ -209,10 +221,16 @@ void AssistantPanel::pickFiles()
 
 void AssistantPanel::previewRequest()
 {
+    editor->finishCell();
+    refreshService();
+    loadStyle();
+    syncState();
     QString error;
-    const auto data = messages(selection(),error);
-    const auto config = ChatConfig::load();
+    const auto data = messages(selection(scope->currentIndex()),error);
+    const auto config = ChatConfig::load(false);
+    if (error.isEmpty()) previewDigest=fingerprint(config,data);
     Dialog box(this,tr("发送内容预览"));
+    box.setObjectName("requestPreview");
     auto *layout = box.column();
     auto *label = new QLabel(config.endpoint.isEmpty() ? tr("尚未配置模型服务") :
                               config.url().toString()+"  ·  "+config.model);
@@ -220,6 +238,7 @@ void AssistantPanel::previewRequest()
     label->setWordWrap(true);
     layout->addWidget(label);
     auto *content = new QPlainTextEdit;
+    content->setObjectName("requestContent");
     content->setReadOnly(true);
     content->setPlainText(error.isEmpty()?QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented)):error);
     layout->addWidget(content);

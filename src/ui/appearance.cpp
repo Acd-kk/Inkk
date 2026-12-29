@@ -212,6 +212,10 @@ void applyTheme(QWidget *window, const Theme &t)
         QWidget#overlayShade { background:rgba(17,25,22,@shade); }
         QLabel#caption { color:@sub; font-size:@captionSize; font-weight:600; }
         QLabel#status { color:@sub; font-size:@statusSize; }
+        QWidget#statusbar QToolButton[information="true"] {
+            color:@sub; font-size:@statusSize; margin-left:5px; padding:1px 6px; border-radius:5px;
+        }
+        QWidget#statusbar QToolButton[information="true"]:enabled:hover { background:@hover; color:@title; }
         QWidget#topbar { background:@bg; }
         QWidget#toolbar, QWidget#searchbar { border-bottom:1px solid @border; }
         QWidget#sidebar QToolButton:checked { color:@accent; background:@tab; border-radius:7px; }
@@ -246,6 +250,9 @@ void applyTheme(QWidget *window, const Theme &t)
         QToolButton:hover, QToolButton:pressed { background:@hover; }
         QToolButton:checked { background:@tint; color:@accent; }
         QToolButton:focus { border:1px solid @accent; }
+        QWidget#searchbar QToolButton:disabled { color:@sub; background:transparent; }
+        QToolButton#replaceOne, QToolButton#replaceAll { background:@well; border-radius:6px; }
+        QToolButton#replaceOne:enabled:hover, QToolButton#replaceAll:enabled:hover { background:@hover; color:@title; }
         QToolButton#close:hover { background:#c42b1c; }
         QToolButton#close:pressed { background:#a4251a; }
         QToolButton::menu-indicator { image:none; }
@@ -276,7 +283,7 @@ void applyTheme(QWidget *window, const Theme &t)
         QWidget#statusbar QToolButton[mode]:checked { color:@accent; background:@tint; border-radius:7px; }
         QProgressBar { background:transparent; border:none; }
         QProgressBar::chunk { background:@accent; }
-        QTreeWidget, QListWidget { background:transparent; border:0; outline:0; }
+        QTreeWidget, QListWidget, QListView#commandResults, QListView#fontOptions { background:transparent; border:0; outline:0; }
         QTreeWidget#documents { selection-background-color:transparent; }
         QTreeWidget#documents::item { padding:2px 5px 2px 2px; color:@text; height:28px; background:transparent; }
         QTreeWidget#documents::item:selected { color:@accent; }
@@ -289,6 +296,17 @@ void applyTheme(QWidget *window, const Theme &t)
         QComboBox::down-arrow:on { image:url(:/ui/up.svg); }
         QComboBox:on { border-color:@accent; }
         QLineEdit#fontSearch, QLineEdit#tabSearch { padding:0 2px; border:none; background:transparent; }
+        QLineEdit#commandSearch { padding:0; border:none; background:transparent; font-size:@workspaceSize; }
+        QToolButton#closePalette { background:@well; color:@sub; font-size:@captionSize;
+            border:1px solid @border; border-radius:5px; padding:0; }
+        QToolButton#closePalette:hover { background:@hover; color:@title; }
+        QTabBar#paletteScopes { background:transparent; border:none; }
+        QTabBar#paletteScopes::tab { color:@sub; padding:5px 10px; margin:0 2px; border:none; border-radius:6px;
+            background:transparent; font-size:@captionSize; }
+        QTabBar#paletteScopes::tab:!selected:hover { color:@title; background:@hover; }
+        QTabBar#paletteScopes::tab:selected { color:@accent; background:@activeTab; font-weight:600; }
+        QFrame#paletteRule { background:@border; border:0; }
+        QLabel#paletteCount, QLabel#paletteEmpty { color:@sub; font-size:@captionSize; }
         QFrame#fontMenuLine, QFrame#tabMenuLine { background:@border; border:0; }
         QLabel#tabCount { color:@sub; font-size:@captionSize; }
         QToolButton#closeSelectedTabs { color:@accent; background:@tint; border-radius:4px; padding:0 7px; }

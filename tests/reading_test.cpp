@@ -149,6 +149,95 @@ private slots:
         }
     }
 
+    void exportedTaskMarks()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        for (bool dark:{false,true}) {
+            WritingStyle style;
+            style.colors=themeFor(dark);
+            style.size=18;
+            const auto source=QStringLiteral("- [ ] Plan\n- [x] Finished `code`");
+            QTextDocument doc;
+            typesetDocument(&doc,compose(source,{},style),538);
+            QVERIFY(doc.find("code").charFormat().fontStrikeOut());
+            QVERIFY(!doc.begin().blockFormat().boolProperty(page::taskChecked));
+            QVERIFY(doc.lastBlock().blockFormat().boolProperty(page::taskChecked));
+            // Marker width depends on fallback fonts, including the box font
+            // used by the offscreen platform when no fonts are installed.
+            const int textX=qRound(640*.08+doc.lastBlock().blockFormat().leftMargin());
+            for (int scale:{1,2}) {
+                const auto path=dir.filePath("tasks.png");
+                auto result=exportFile(path,source,{},style,{.imageWidth=640,.scale=scale});
+                QVERIFY2(result.ok(),qPrintable(result.error));
+                const QImage image(path);
+                QVERIFY(!image.isNull());
+                // The checked square has a solid fill even when the selected
+                // typeface lacks ballot-box glyphs. No other accent is present
+                // in the gutter to the left of the first character.
+                int solid=0;
+                for (int y=0;y<image.height();++y)
+                    for (int x=(textX-26)*scale;x<textX*scale;++x)
+                        if (image.pixelColor(x,y)==style.colors.accent) ++solid;
+                QVERIFY2(solid>110*scale*scale,qPrintable(QString("ink=%1 x=%2 scale=%3 dark=%4")
+                    .arg(solid).arg(textX).arg(scale).arg(dark)));
+                QVERIFY(solid<360*scale*scale);
+            }
+        }
+    }
+
+    void missingFootnotesDoNotGuessBookmarks()
+    {
+        WritingStyle style;
+        style.colors=themeFor(false);
+        const auto heading=compose("# fn-c\n\n正文[^C++]",{},style);
+        const auto &missing=heading.sections.last().runs.last();
+        QVERIFY(missing.has(Mark::Footnote));
+        QVERIFY(missing.link.isEmpty());
+        QVERIFY(webPage(heading,false).contains("正文<sup>C++</sup>"));
+        const auto notes=compose("正文[^C++] 和 [^C#]\n\n[^C++]: 有定义",{},style);
+        const auto html=webPage(notes,false);
+        QCOMPARE(html.count("href=\"#fn-c\""),1);
+        QVERIFY(html.contains("<sup>C#</sup>"));
+        QVERIFY(notes.sections.first().runs.last().link.isEmpty());
+    }
+
+    void sourceJumpUsesClickedOccurrence()
+    {
+        MarkdownPreview preview;
+        WritingStyle style;
+        style.colors=themeFor(false);
+        prepare(preview,style,{720,650});
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage image(30,20,QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(dir.filePath("图 1.png")));
+        preview.display("![首图](图%201.png)\n"
+                        "正文 $x$\n"
+                        "> [!TIP]\n"
+                        "> 提示\n"
+                        "> 重复 $x$\n\n"
+                        "| 表头 | 另一列 |\n"
+                        "| --- | --- |\n"
+                        "| ![图](图%201.png) | $x$ |\n"
+                        "| 第二行 | $x$ |\n\n"
+                        "![末图](图%201.png)",dir.path(),style,Resolve::Immediate);
+        QList<int> lines;
+        connect(&preview,&MarkdownPreview::figureRequested,this,
+                [&](const Figure &,const QString &,int line){lines.append(line);});
+        for (auto b=preview.document()->begin();b.isValid();b=b.next()) {
+            for (auto it=b.begin();!it.atEnd();++it) {
+                const auto fmt=it.fragment().charFormat();
+                if (fmt.isImageFormat()) preview.anchorClicked(QUrl(fmt.anchorHref()));
+            }
+        }
+        QCOMPARE(lines,QList<int>({0,1,4,8,8,9,11}));
+        QList<int> anchors;
+        for (const auto &entry:preview.sourceAnchors()) anchors.append(entry.line);
+        QVERIFY(anchors.contains(8) && anchors.contains(9));
+    }
+
     void wrappedLists_data()
     {
         QTest::addColumn<int>("pixels");

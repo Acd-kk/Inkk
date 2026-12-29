@@ -2,6 +2,7 @@
 #include "folderview.h"
 #include <QTimer>
 #include <QWidget>
+#include <optional>
 
 class QToolButton;
 class QLineEdit;
@@ -44,8 +45,9 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 private:
     struct Location {
-        QString path,selected,filter;
-        int scroll = 0;
+        QString path,filter;
+        FolderView::Position position;
+        std::optional<FolderView::Position> beforeFilter;
         FolderView::Scope scope = FolderView::All;
     };
     void saveLocation();
@@ -72,10 +74,10 @@ private:
     QLineEdit *query;
     QToolButton *up, *grid, *sort, *create;
     QActionGroup *order;
-    QString root,folder;
+    QString root,folder,loadingFolder;
     QList<Location> history;
     int cursor = -1;
     int revision = 0;
-    bool pending = false, byTime = false, compact = false;
+    bool pending = false, refreshAgain = false, byTime = false, compact = false;
 };
 } // namespace inkk

@@ -20,7 +20,7 @@ public:
     void setAppearance(bool dark, int pixels);
     void configure(const WritingStyle &style, const QString &directory, bool visual,
                    bool focusParagraph, bool typewriter, bool pair = true, const QString &fileLanguage = {});
-    void attach(QTextDocument *doc, const QString &fileLanguage = {});
+    void attach(QTextDocument *doc, const QString &fileLanguage = {}, const QString &base = {}, bool live = true);
     QString fileLanguage() const { return language; }
     const Manuscript &manuscript() const;
     const WritingStyle &writingStyle() const { return style; }
@@ -72,7 +72,7 @@ private:
     void updatePage();
     void avoidHiddenPrefix();
     void leaveBlock(int line);
-    bool paired(QKeyEvent *event);
+    bool paired(const QString &text, bool backspace = false);
     bool handleBlockKey(QKeyEvent *event);
     enum class GridDrag { None, Select, MoveRow, MoveColumn, Width, Height };
     GridDrag tableTarget(int line,QPointF position,QPoint &cell) const;
@@ -96,6 +96,7 @@ private:
     bool focusParagraph = false;
     bool typewriter = false;
     bool autoPair = true;
+    bool pairedFence = false;
     int hovered = -1;
     QPoint gripPointer{-1,-1};
     int dragFrom = -1;

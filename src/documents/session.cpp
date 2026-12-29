@@ -1,6 +1,7 @@
 #include "session.h"
 #include "guides.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -13,20 +14,6 @@
 #include <QUuid>
 
 namespace inkk {
-
-QString fileIdentity(const QString &path)
-{
-    if (path.isEmpty()) return {};
-    const QFileInfo info(path);
-    auto name = info.canonicalFilePath();
-    if (name.isEmpty()) name = info.absoluteFilePath();
-#ifdef Q_OS_WIN
-    name = QDir::fromNativeSeparators(name);
-    if (name.startsWith("//?/")) name.remove(0, 4);
-    name = name.toCaseFolded();
-#endif
-    return QDir::cleanPath(name);
-}
 
 bool isMarkdown(const QString &path)
 {
@@ -115,7 +102,8 @@ Note Note::restore(const QJsonObject &obj)
     return note;
 }
 
-Journal::Journal(QString base)
+Journal::Journal(QString base, qsizetype maxSnapshotBytes)
+    : byteLimit(maxSnapshotBytes)
 {
     if (base.isEmpty()) {
         base = QSettings::defaultFormat() == QSettings::IniFormat
@@ -131,6 +119,15 @@ bool Journal::checkpoint(const Note &note)
     lastError.clear();
     if (note.draftId.isEmpty() || note.draftId.contains('/') || note.draftId.contains('\\'))
         return false;
+    // Never replace a recoverable checkpoint with a snapshot the reader
+    // will ignore. Check a cheap lower bound before copying a large document,
+    // then enforce the same limit on the encoded JSON (including escapes).
+    const auto tooLarge=[this] {
+        lastError=QObject::tr("草稿超过恢复大小限制，请手动保存。");
+        return false;
+    };
+    const auto chars=note.doc ? note.doc->characterCount()-1 : note.file.text.size();
+    if (chars+note.file.baseline.size()+note.file.breaks.size()>byteLimit) return tooLarge();
     if (!lock) {
         if (!QDir().mkpath(current)) {
             lastError = QObject::tr("无法创建草稿目录");
@@ -145,6 +142,7 @@ bool Journal::checkpoint(const Note &note)
         lock = std::move(own);
     }
     const auto bytes = QJsonDocument(note.snapshot()).toJson(QJsonDocument::Compact);
+    if (bytes.size()>byteLimit) return tooLarge();
     QSaveFile output(current + "/" + note.draftId + ".json");
     if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit()) {
         lastError = output.errorString();
@@ -158,17 +156,21 @@ QList<Recovery> Journal::available() const
     QList<Recovery> items;
     const auto dirs = QDir(root).entryInfoList(QDir::NoDotAndDotDot | QDir::Dirs | QDir::NoSymLinks);
     for (const auto &dir : dirs) {
-        if (dir.absoluteFilePath() == current || QUuid(dir.fileName()).isNull()) continue;
+        if (dir.absoluteFilePath() == current || dir.isJunction() || QUuid(dir.fileName()).isNull()) continue;
         QLockFile other(dir.absoluteFilePath() + "/active.lock");
         other.setStaleLockTime(0);
         if (!other.tryLock()) continue;
         auto files = QDir(dir.absoluteFilePath()).entryInfoList({"*.json"}, QDir::Files | QDir::NoSymLinks);
         for (const auto &entry : files) {
             QFile source(entry.absoluteFilePath());
-            if (entry.size() > 128 * 1024 * 1024 || !source.open(QIODevice::ReadOnly)) continue;
-            const auto object = QJsonDocument::fromJson(source.readAll()).object();
+            if (entry.size()<=0 || entry.size()>byteLimit || !entry.isFile() || !source.open(QIODevice::ReadOnly))
+                continue;
+            const auto bytes=source.read(entry.size());
+            if (source.error()!=QFileDevice::NoError || bytes.size()!=entry.size() || !source.atEnd()) continue;
+            const auto object = QJsonDocument::fromJson(bytes).object();
             if (object.value("version").toInt() != 1 || !object.value("text").isString()) continue;
-            items.append({entry.absoluteFilePath(), Note::restore(object), entry.lastModified()});
+            items.append({entry.absoluteFilePath(), Note::restore(object), entry.lastModified(),
+                          QCryptographicHash::hash(bytes,QCryptographicHash::Sha256)});
         }
     }
     std::sort(items.begin(), items.end(), [](const auto &a, const auto &b){ return a.modified > b.modified; });
@@ -184,12 +186,20 @@ void Journal::forget(const QString &id)
 bool Journal::discard(const Recovery &item)
 {
     const QFileInfo info(item.path);
-    if (info.absoluteDir().absolutePath() == current || info.suffix() != "json" || info.isSymLink()
-        || info.lastModified() != item.modified || QUuid(info.absoluteDir().dirName()).isNull())
+    const QFileInfo folder(info.absolutePath());
+    if (folder.absoluteFilePath()==current || folder.isSymLink() || folder.isJunction()
+        || QUuid(folder.fileName()).isNull() || info.suffix()!="json" || item.snapshotDigest.isEmpty())
         return false;
-    auto parent = info.absoluteDir();
-    if (!parent.cdUp() || parent.canonicalPath() != QDir(root).canonicalPath()) return false;
+    const auto base=QDir(root).canonicalPath();
+    if (base.isEmpty() || folder.absoluteDir().canonicalPath()!=base) return false;
+    // A recovery picker can outlive another window's changes. Reacquire the
+    // session and verify the exact contents, even on coarse timestamp volumes.
+    QLockFile other(info.absolutePath()+"/active.lock");
+    other.setStaleLockTime(0);
+    if (!other.tryLock() || !info.isFile() || info.isSymLink() || info.size()>byteLimit
+        || info.lastModified()!=item.modified || changedOnDisk(item.path,item.snapshotDigest)) return false;
     if (!QFile::remove(item.path)) return false;
+    other.unlock();
     QDir().rmdir(info.absolutePath()); // succeeds only if this session folder is empty
     return true;
 }

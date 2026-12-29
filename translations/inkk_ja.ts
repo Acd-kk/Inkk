@@ -457,6 +457,18 @@ int main() {
         <source>无法预览此 PDF，请用系统应用打开。</source>
         <translation>この PDF をプレビューできません。既定のアプリで開いてください。</translation>
     </message>
+    <message>
+        <source>文件已在其他位置更改，请重新确认后再保存。</source>
+        <translation>別の場所でファイルが変更されました。もう一度確認してから保存してください。</translation>
+    </message>
+    <message>
+        <source>暂时无法锁定文件，请稍后重试。</source>
+        <translation>ファイルをロックできません。しばらくしてからもう一度お試しください。</translation>
+    </message>
+    <message>
+        <source>草稿超过恢复大小限制，请手动保存。</source>
+        <translation>下書きが復元できるサイズを超えています。手動で保存してください。</translation>
+    </message>
 </context>
 <context>
     <name>Themes</name>
@@ -884,6 +896,10 @@ int main() {
     <message>
         <source>原文已变化，请重新发起改写。</source>
         <translation>原文が変更されました。再試行してください。</translation>
+    </message>
+    <message>
+        <source>发送内容或模型已变化，请重新预览后再发送。</source>
+        <translation>送信内容またはモデルが変更されました。もう一度プレビューしてから送信してください。</translation>
     </message>
 </context>
 <context>
@@ -2701,6 +2717,82 @@ int main() {
         <source>段落样式</source>
         <translation>段落スタイル</translation>
     </message>
+    <message>
+        <source>以 UTF-8 保存</source>
+        <translation>UTF-8 で保存</translation>
+    </message>
+    <message>
+        <source>全选匹配的标签页</source>
+        <translation>一致するタブをすべて選択</translation>
+    </message>
+    <message>
+        <source>取消多选</source>
+        <translation>複数選択を解除</translation>
+    </message>
+    <message>
+        <source>同名文稿，请补全路径</source>
+        <translation>同名の文書があります。パスを指定してください</translation>
+    </message>
+    <message>
+        <source>文件内容已变化，请重新搜索</source>
+        <translation>ファイルが変更されました。もう一度検索してください</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>%1 行目</translation>
+    </message>
+    <message>
+        <source>%1 分钟</source>
+        <translation>%1 分</translation>
+    </message>
+    <message>
+        <source>全文</source>
+        <translation>全文</translation>
+    </message>
+    <message>
+        <source>复制统计</source>
+        <translation>統計をコピー</translation>
+    </message>
+    <message>
+        <source>字符（不含空白）</source>
+        <translation>文字数（空白を除く）</translation>
+    </message>
+    <message>
+        <source>字符（含空白）</source>
+        <translation>文字数（空白を含む）</translation>
+    </message>
+    <message>
+        <source>字词</source>
+        <translation>単語数</translation>
+    </message>
+    <message>
+        <source>文稿统计</source>
+        <translation>文書の統計</translation>
+    </message>
+    <message>
+        <source>段落</source>
+        <translation>段落数</translation>
+    </message>
+    <message>
+        <source>行数</source>
+        <translation>行数</translation>
+    </message>
+    <message>
+        <source>跳转到行和列</source>
+        <translation>行と列に移動</translation>
+    </message>
+    <message>
+        <source>选区</source>
+        <translation>選択範囲</translation>
+    </message>
+    <message>
+        <source>预计阅读</source>
+        <translation>読了時間の目安</translation>
+    </message>
+    <message>
+        <source>此文件不支持按行跳转</source>
+        <translation>このファイルでは行に移動できません</translation>
+    </message>
 </context>
 <context>
     <name>inkk::MarkdownEditor</name>
@@ -2828,6 +2920,10 @@ int main() {
         <source>粘贴内容过大</source>
         <translation>貼り付け内容が大きすぎます</translation>
     </message>
+    <message>
+        <source>表格最多支持 %1 行、%2 列。</source>
+        <translation>表は最大 %1 行、%2 列までです。</translation>
+    </message>
 </context>
 <context>
     <name>inkk::MarkdownPreview</name>
@@ -2952,6 +3048,10 @@ int main() {
         <source>请缩小范围</source>
         <translation>範囲を絞ってください</translation>
     </message>
+    <message>
+        <source>查找中…</source>
+        <translation>検索中…</translation>
+    </message>
 </context>
 <context>
     <name>inkk::FontPicker</name>
@@ -3016,6 +3116,10 @@ int main() {
     <message>
         <source>%1 同时分配给「%2」和「%3」。</source>
         <translation>%1 は「%2」と「%3」の両方に割り当てられています。</translation>
+    </message>
+    <message>
+        <source>恢复此项默认快捷键</source>
+        <translation>このショートカットを既定に戻す</translation>
     </message>
 </context>
 <context>
@@ -3172,6 +3276,61 @@ int main() {
     <message>
         <source>1 个项目</source>
         <translation>1 項目</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::CommandPalette</name>
+    <message>
+        <source>%1 项</source>
+        <translation>%1 件</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>命令</source>
+        <translation>コマンド</translation>
+    </message>
+    <message>
+        <source>快速打开</source>
+        <translation>クイックオープン</translation>
+    </message>
+    <message>
+        <source>搜索中…</source>
+        <translation>検索中…</translation>
+    </message>
+    <message>
+        <source>搜索命令或快捷键</source>
+        <translation>コマンドやショートカットを検索</translation>
+    </message>
+    <message>
+        <source>搜索工作区正文</source>
+        <translation>ワークスペースの本文を検索</translation>
+    </message>
+    <message>
+        <source>搜索文件或命令，输入 :行号 跳转</source>
+        <translation>ファイルやコマンドを検索、または :行番号 で移動</translation>
+    </message>
+    <message>
+        <source>正文</source>
+        <translation>本文</translation>
+    </message>
+    <message>
+        <source>没有匹配结果</source>
+        <translation>一致する結果はありません</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>%1 行目</translation>
+    </message>
+    <message>
+        <source>输入关键词，在已打开的文稿和工作区中查找</source>
+        <translation>キーワードを入力して、開いている文書とワークスペースを検索</translation>
+    </message>
+    <message>
+        <source>清空搜索</source>
+        <translation>検索をクリア</translation>
     </message>
 </context>
 </TS>

@@ -114,6 +114,59 @@ private slots:
         QVERIFY(text.html.contains("复习提纲") && text.html.contains("每月计息"));
     }
 
+    void wordListRoundTrip()
+    {
+        const auto book=compose("9. 开始\n1. 继续\n  5. 子项\n  1. 下一项\n7. 退出子项\n"
+                                "- [x] 完成\n4. 新列表\n- 普通项目",{},style);
+        const auto file=previewOf("编号.docx",wordFile(book));
+        QCOMPARE(file.kind,PreviewKind::Word);
+        QTextDocument doc;
+        showFilePreview(&doc,file,{},style,{640,480},1.);
+        const auto text=doc.toPlainText().simplified();
+        for (const auto label:{"9. 开始","10. 继续","5. 子项","6. 下一项","7. 退出子项","4. 新列表","• 普通项目"})
+            QVERIFY2(text.contains(label),qPrintable(text));
+    }
+
+    void emptyAndMixedListItems()
+    {
+        Package docx;
+        docx.add("word/numbering.xml",R"(<w:numbering xmlns:w="urn:word">
+            <w:abstractNum w:abstractNumId="1">
+                <w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl>
+                <w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/><w:start w:val="4"/></w:lvl>
+            </w:abstractNum>
+            <w:num w:numId="7"><w:abstractNumId w:val="1"/></w:num>
+        </w:numbering>)");
+        docx.add("word/document.xml",R"(<w:document xmlns:w="urn:word"><w:body>
+            <w:p><w:pPr><w:numPr><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="7"/></w:numPr></w:pPr></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:t>B</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:t>C</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:t>D</w:t></w:r></w:p>
+        </w:body></w:document>)");
+        const auto file=previewOf("空编号.docx",docx.finish());
+        QCOMPARE(file.kind,PreviewKind::Word);
+        QTextDocument doc;
+        showFilePreview(&doc,file,{},style,{640,480},1.);
+        const auto text=doc.toPlainText().simplified();
+        QVERIFY2(text.contains("• A 4. 5. B • C 4. D"),qPrintable(text));
+    }
+
+    void matrixKeepsRowsAndColumns()
+    {
+        Package docx;
+        docx.add("word/document.xml",R"(<w:document xmlns:w="urn:word" xmlns:m="urn:math"><w:body>
+            <w:p><m:oMath><m:m>
+            <m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e><m:e><m:r><m:t>2</m:t></m:r></m:e></m:mr>
+            <m:mr><m:e><m:r><m:t>3</m:t></m:r></m:e><m:e><m:r><m:t>4</m:t></m:r></m:e></m:mr>
+            </m:m></m:oMath></w:p></w:body></w:document>)");
+        const auto file=previewOf("矩阵.docx",docx.finish());
+        QCOMPARE(file.images.size(),1);
+        const auto expected=renderFigure(FigureType::InlineMath,R"(\begin{matrix}1 & 2 \\ 3 & 4\end{matrix})",{},style.colors);
+        QVERIFY2(expected.valid(),qPrintable(expected.error));
+        QCOMPARE(file.images.first().size(),expected.pixels.size());
+    }
+
     void archiveAndInvalidData()
     {
         QDir folder(root.path());
@@ -315,9 +368,9 @@ private slots:
             auto *box=window.findChild<QDialog *>("commandPalette");
             if (!box) return;
             auto *query=box->findChild<QLineEdit *>("commandSearch");
-            auto *items=box->findChild<QListWidget *>("commandResults");
+            auto *items=box->findChild<QListView *>("commandResults");
             query->setText("课件.docx");
-            found=items->count()==1;
+            found=items->model()->rowCount()==1;
             if (found) QTest::keyClick(query,Qt::Key_Return);
             else box->reject();
         });

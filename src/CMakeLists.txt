@@ -17,6 +17,8 @@ target_sources(inkk_core PRIVATE
     app/outline.cpp
     app/preferences.cpp
     app/publishdialog.cpp
+    app/quickopen.cpp
+    app/statistics.cpp
     app/shortcutsettings.cpp
     app/shortcutsettings.h
     app/tabactions.cpp
@@ -47,6 +49,8 @@ target_sources(inkk_core PRIVATE
     documents/package.h
     documents/session.cpp
     documents/session.h
+    documents/textmetrics.cpp
+    documents/textmetrics.h
 
     editor/linkpopup.cpp
     editor/linkpopup.h
@@ -105,6 +109,8 @@ target_sources(inkk_core PRIVATE
 
     ui/appearance.cpp
     ui/appearance.h
+    ui/commandpalette.cpp
+    ui/commandpalette.h
     ui/dialog.cpp
     ui/dialog.h
     ui/documenttabs.cpp
@@ -120,6 +126,8 @@ target_sources(inkk_core PRIVATE
     ui/workspacebrowser.cpp
     ui/workspacebrowser.h
     ui/menustyle.cpp
+    ui/palettesearch.cpp
+    ui/palettesearch.h
     ui/resultdelegate.cpp
     ui/resultdelegate.h
     ui/searchbar.cpp

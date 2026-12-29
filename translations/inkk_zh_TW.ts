@@ -457,6 +457,18 @@ int main() {
         <source>无法预览此 PDF，请用系统应用打开。</source>
         <translation>無法預覽此 PDF，請用預設應用程式開啟。</translation>
     </message>
+    <message>
+        <source>文件已在其他位置更改，请重新确认后再保存。</source>
+        <translation>檔案已在其他位置變更，請再次確認後再儲存。</translation>
+    </message>
+    <message>
+        <source>暂时无法锁定文件，请稍后重试。</source>
+        <translation>暫時無法鎖定檔案，請稍後再試。</translation>
+    </message>
+    <message>
+        <source>草稿超过恢复大小限制，请手动保存。</source>
+        <translation>草稿超過復原大小限制，請手動儲存。</translation>
+    </message>
 </context>
 <context>
     <name>Themes</name>
@@ -884,6 +896,10 @@ int main() {
     <message>
         <source>原文已变化，请重新发起改写。</source>
         <translation>原文已變化，請重新發起改寫。</translation>
+    </message>
+    <message>
+        <source>发送内容或模型已变化，请重新预览后再发送。</source>
+        <translation>傳送內容或模型已變更，請重新預覽後再傳送。</translation>
     </message>
 </context>
 <context>
@@ -2701,6 +2717,82 @@ int main() {
         <source>段落样式</source>
         <translation>段落樣式</translation>
     </message>
+    <message>
+        <source>以 UTF-8 保存</source>
+        <translation>以 UTF-8 儲存</translation>
+    </message>
+    <message>
+        <source>全选匹配的标签页</source>
+        <translation>全選符合的分頁</translation>
+    </message>
+    <message>
+        <source>取消多选</source>
+        <translation>取消多選</translation>
+    </message>
+    <message>
+        <source>同名文稿，请补全路径</source>
+        <translation>有同名文件，請補全路徑</translation>
+    </message>
+    <message>
+        <source>文件内容已变化，请重新搜索</source>
+        <translation>檔案內容已變更，請重新搜尋</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>第 %1 行</translation>
+    </message>
+    <message>
+        <source>%1 分钟</source>
+        <translation>%1 分鐘</translation>
+    </message>
+    <message>
+        <source>全文</source>
+        <translation>全文</translation>
+    </message>
+    <message>
+        <source>复制统计</source>
+        <translation>複製統計</translation>
+    </message>
+    <message>
+        <source>字符（不含空白）</source>
+        <translation>字元（不含空白）</translation>
+    </message>
+    <message>
+        <source>字符（含空白）</source>
+        <translation>字元（含空白）</translation>
+    </message>
+    <message>
+        <source>字词</source>
+        <translation>字詞</translation>
+    </message>
+    <message>
+        <source>文稿统计</source>
+        <translation>文件統計</translation>
+    </message>
+    <message>
+        <source>段落</source>
+        <translation>段落</translation>
+    </message>
+    <message>
+        <source>行数</source>
+        <translation>行數</translation>
+    </message>
+    <message>
+        <source>跳转到行和列</source>
+        <translation>跳到指定行和欄</translation>
+    </message>
+    <message>
+        <source>选区</source>
+        <translation>選取範圍</translation>
+    </message>
+    <message>
+        <source>预计阅读</source>
+        <translation>預計閱讀</translation>
+    </message>
+    <message>
+        <source>此文件不支持按行跳转</source>
+        <translation>此檔案不支援按行跳轉</translation>
+    </message>
 </context>
 <context>
     <name>inkk::MarkdownEditor</name>
@@ -2828,6 +2920,10 @@ int main() {
         <source>粘贴内容过大</source>
         <translation>貼上內容過大</translation>
     </message>
+    <message>
+        <source>表格最多支持 %1 行、%2 列。</source>
+        <translation>表格最多支援 %1 列、%2 欄。</translation>
+    </message>
 </context>
 <context>
     <name>inkk::MarkdownPreview</name>
@@ -2952,6 +3048,10 @@ int main() {
         <source>请缩小范围</source>
         <translation>請縮小範圍</translation>
     </message>
+    <message>
+        <source>查找中…</source>
+        <translation>尋找中…</translation>
+    </message>
 </context>
 <context>
     <name>inkk::FontPicker</name>
@@ -3016,6 +3116,10 @@ int main() {
     <message>
         <source>%1 同时分配给「%2」和「%3」。</source>
         <translation>%1 同時分配給「%2」和「%3」。</translation>
+    </message>
+    <message>
+        <source>恢复此项默认快捷键</source>
+        <translation>還原此項的預設快速鍵</translation>
     </message>
 </context>
 <context>
@@ -3172,6 +3276,61 @@ int main() {
     <message>
         <source>1 个项目</source>
         <translation>1 個項目</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::CommandPalette</name>
+    <message>
+        <source>%1 项</source>
+        <translation>%1 個項目</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>命令</source>
+        <translation>命令</translation>
+    </message>
+    <message>
+        <source>快速打开</source>
+        <translation>快速開啟</translation>
+    </message>
+    <message>
+        <source>搜索中…</source>
+        <translation>搜尋中…</translation>
+    </message>
+    <message>
+        <source>搜索命令或快捷键</source>
+        <translation>搜尋命令或快速鍵</translation>
+    </message>
+    <message>
+        <source>搜索工作区正文</source>
+        <translation>搜尋工作區內文</translation>
+    </message>
+    <message>
+        <source>搜索文件或命令，输入 :行号 跳转</source>
+        <translation>搜尋檔案或命令，輸入 :行號 跳轉</translation>
+    </message>
+    <message>
+        <source>正文</source>
+        <translation>內文</translation>
+    </message>
+    <message>
+        <source>没有匹配结果</source>
+        <translation>沒有符合的結果</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>第 %1 行</translation>
+    </message>
+    <message>
+        <source>输入关键词，在已打开的文稿和工作区中查找</source>
+        <translation>輸入關鍵字，在已開啟的文件和工作區中查找</translation>
+    </message>
+    <message>
+        <source>清空搜索</source>
+        <translation>清除搜尋</translation>
     </message>
 </context>
 </TS>

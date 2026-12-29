@@ -17,6 +17,7 @@ struct Vertex {
     int degree = 0;
     bool tag = false;
     bool selected = false;
+    bool matched = false;
 };
 struct GraphModel {
     QList<Vertex> vertices;
@@ -49,6 +50,8 @@ private:
     Library library;
     QString active;
     int generation = 0;
+    bool rendering=false;
+    bool activateMatch=false;
     Theme theme;
     GraphCanvas *canvas;
     QLineEdit *search;

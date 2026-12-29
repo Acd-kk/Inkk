@@ -13,9 +13,12 @@
 #include <QSignalSpy>
 #include <QAction>
 #include <QClipboard>
+#include <QHeaderView>
+#include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
 #include <QTabBar>
+#include <QTableWidget>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QLineEdit>
@@ -125,6 +128,9 @@ private slots:
         incoming.write("incoming");
         incoming.close();
         QTRY_VERIFY(!tree->findItems("外部.md",Qt::MatchRecursive|Qt::MatchExactly).isEmpty());
+        QVERIFY(window->openPath(incoming.fileName()));
+        window->findChild<QAction *>("action.close")->trigger();
+        QVERIFY(window->findChild<QAction *>("action.reopenTab")->isEnabled());
         // On a narrow screen opening the document has dismissed the file drawer.
         window->activateWindow();
         QTRY_VERIFY(window->isActiveWindow());
@@ -169,6 +175,14 @@ private slots:
         QTRY_VERIFY(root.exists("素材库/外部.md"));
         QVERIFY(QFileInfo::exists(newPath));
         QCOMPARE(editor->source(),QString("first - changed"));
+        // Reopening follows the renamed folder even when the old name is reused.
+        QVERIFY(root.mkdir("新资料"));
+        QVERIFY(incoming.open(QIODevice::WriteOnly));
+        incoming.write("unrelated");
+        incoming.close();
+        window->findChild<QAction *>("action.reopenTab")->trigger();
+        QCOMPARE(editor->source(),"incoming");
+        window->findChild<QAction *>("action.close")->trigger();
         window->findChild<QAction *>("action.closeFolder")->trigger();
         window->findChild<QAction *>("action.close")->trigger();
     }
@@ -233,9 +247,9 @@ private slots:
                 auto *box=window->findChild<QDialog *>("commandPalette");
                 if (!box) { if (auto *popup=QApplication::activePopupWidget()) popup->close(); return; }
                 auto *query=box->findChild<QLineEdit *>("commandSearch");
-                auto *items=box->findChild<QListWidget *>("commandResults");
+                auto *items=box->findChild<QListView *>("commandResults");
                 query->setText(pattern);
-                found=items->count()>0;
+                found=items->model()->rowCount()>0;
                 if (found) QTest::keyClick(query,Qt::Key_Return);
                 else box->reject();
             });
@@ -368,6 +382,89 @@ private slots:
         QCOMPARE(editor->source(),note);
     }
 
+    void oversizedGridPaste()
+    {
+        const QString note="| A | B |\n|---|---|\n|1|2|";
+        editor->load(note);
+        editor->editTable(0,{1,1});
+        auto *input=editor->findChild<QLineEdit *>("cellInput");
+        QVERIFY(input);
+        input->setText("还没提交");
+        QApplication::clipboard()->setText(QString("x\t").repeated(TableData::maxColumns-1)+"y");
+        QTest::keySequence(input,QKeySequence::Paste);
+        QCOMPARE(editor->source(),note);
+        QCOMPARE(editor->findChild<QLineEdit *>("cellInput"),input);
+        QCOMPARE(input->text(),QString("还没提交"));
+        editor->finishCell();
+        QCOMPARE(editor->source(),QString("| A | B |\n|---|---|\n|1|还没提交|"));
+    }
+
+    void longCellRoundTrip()
+    {
+        const QString text(33000,'x');
+        const auto note="| A |\n|---|\n|"+text+"|";
+        editor->load(note);
+        editor->editTable(0,{0,1});
+        auto *input=editor->findChild<QLineEdit *>("cellInput");
+        QVERIFY(input);
+        QCOMPARE(input->text(),text);
+        editor->finishCell();
+        QCOMPARE(editor->source(),note);
+        QVERIFY(!editor->document()->isModified());
+    }
+
+    void lastTableRow()
+    {
+        const QString full="| A |\n|---|"+QString("\n|x|").repeated(TableData::maxRows-1);
+        editor->load(full);
+        editor->editTable(0,{0,TableData::maxRows-1});
+        auto *input=editor->findChild<QLineEdit *>("cellInput");
+        QVERIFY(input);
+        QTest::keyClick(input,Qt::Key_Tab);
+        QCoreApplication::processEvents();
+        QVERIFY(!editor->findChild<QLineEdit *>("cellInput"));
+        QCOMPARE(editor->source(),full);
+        QVERIFY(!editor->document()->isModified());
+    }
+
+    void pasteInVisualTableOrder()
+    {
+        editor->load("| A | B |\n|---|---|\n|1|2|");
+        bool found=false,rejected=false,unchanged=false;
+        QStringList pasted;
+        QTimer::singleShot(35,editor,[&] {
+            // Dialog attaches to the top-level window, not the editor widget.
+            auto *box=qobject_cast<Dialog *>(QApplication::activeModalWidget());
+            if (!box) {
+                if (auto *active=QApplication::activeModalWidget()) active->close();
+                else if (auto *pending=window->findChild<Dialog *>()) pending->reject();
+                return;
+            }
+            auto *grid=box->findChild<QTableWidget *>();
+            if (!grid) {box->reject(); return;}
+            found=true;
+            grid->horizontalHeader()->moveSection(1,0);
+            grid->setCurrentCell(1,1);
+            grid->setFocus();
+            QApplication::clipboard()->setText(QString("x\t").repeated(TableData::maxColumns)+"y");
+            QTest::keySequence(grid,QKeySequence::Paste);
+            auto *error=box->findChild<QLabel *>("dialogError");
+            rejected=error && error->isVisible() && !error->text().isEmpty();
+            unchanged=grid->columnCount()==2 && grid->item(1,1)->text()=="2" && grid->item(1,0)->text()=="1";
+            QApplication::clipboard()->setText("左\t右\r\n");
+            QTest::keySequence(grid,QKeySequence::Paste);
+            pasted<<grid->item(1,1)->text()<<grid->item(1,0)->text();
+            box->accept();
+        });
+        editor->showTableEditor(0,{1,1});
+        QVERIFY(found);
+        QVERIFY(rejected);
+        QVERIFY(unchanged);
+        QCOMPARE(pasted,QStringList({"左","右"}));
+        const auto &model=editor->manuscript();
+        QCOMPARE(model.table(model.at(0)).rows,QList<QStringList>({{"B","A"},{"左","右"}}));
+    }
+
     void smartPunctuation()
     {
         editor->load("");
@@ -416,11 +513,11 @@ private slots:
             auto *box=window->findChild<QDialog *>("commandPalette");
             if (!box) {QApplication::activePopupWidget()->close(); QFAIL("palette missing");}
             auto *query=box->findChild<QLineEdit *>("commandSearch");
-            auto *items=box->findChild<QListWidget *>("commandResults");
+            auto *items=box->findChild<QListView *>("commandResults");
             if (!query || !items) {box->reject(); QFAIL("search missing");}
             query->setText("> 新建文档");
-            if (!items->count()) query->setText("> Ctrl+N");
-            if (!items->count()) {box->reject();QFAIL("command missing");}
+            if (!items->model()->rowCount()) query->setText("> Ctrl+N");
+            if (!items->model()->rowCount()) {box->reject();QFAIL("command missing");}
             QTest::keyClick(query,Qt::Key_Return);
         });
         QTest::keyClick(editor,Qt::Key_P,Qt::ControlModifier);

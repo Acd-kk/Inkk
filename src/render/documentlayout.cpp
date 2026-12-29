@@ -50,13 +50,16 @@ namespace {
 enum class Surface { Export, Preview, EditorCell };
 
 void renderRuns(QTextCursor &cursor, const Publication &book, const QList<Run> &runs,
-                QTextCharFormat base, qreal width, Surface surface)
+                QTextCharFormat base, qreal width, Surface surface, int sourceLine=0)
 {
     const auto &s = book.style;
+    const bool quote=cursor.blockFormat().intProperty(QTextFormat::BlockQuoteLevel)>0;
     for (const auto &run : runs) {
         auto fmt = base;
         for (int i = 0; i <= int(Mark::Footnote); ++i)
             if (run.has(Mark(i))) fmt.merge(emphasis(Mark(i),s));
+        // An inline code font can override the strike on a completed task.
+        if (base.fontStrikeOut() || run.has(Mark::Strike)) fmt.setFontStrikeOut(true);
         if (!run.link.isEmpty()) {
             fmt.setAnchor(true);
             fmt.setAnchorHref(run.link);
@@ -84,7 +87,9 @@ void renderRuns(QTextCursor &cursor, const Publication &book, const QList<Run> &
                 image.setVerticalAlignment(QTextCharFormat::AlignMiddle);
                 if (surface==Surface::Preview) {
                     image.setAnchor(true);
-                    image.setAnchorHref("inkk-figure:"+QString::number(run.figure));
+                    // Asset IDs are shared by identical images and equations. A
+                    // source jump must point to the occurrence that was clicked.
+                    image.setAnchorHref(QString("inkk-figure:%1#%2").arg(run.figure).arg(sourceLine));
                     image.setToolTip(QObject::tr("点击放大"));
                 }
                 if (surface==Surface::EditorCell)
@@ -104,6 +109,7 @@ void renderRuns(QTextCursor &cursor, const Publication &book, const QList<Run> &
             }
         }
         cursor.insertText(QString(run.text).replace('\n',QChar::LineSeparator),fmt);
+        if (quote) sourceLine+=run.text.count('\n');
     }
 }
 
@@ -131,6 +137,7 @@ void renderTable(QTextCursor &cursor, const Section &part, const Publication &bo
     format.setColumnWidthConstraints(constraints);
     auto *table = cursor.insertTable(part.cells.size(),columns,format);
     for (int i=0;i<part.cells.size();++i) {
+        const int sourceLine=part.block.first+i+(i>0 ? 1 : 0); // skip the delimiter row
         for (int j=0;j<columns;++j) {
             auto cell = table->cellAt(i,j);
             auto cellformat = cell.format();
@@ -140,10 +147,11 @@ void renderTable(QTextCursor &cursor, const Section &part, const Publication &bo
             auto block = cur.blockFormat();
             block.setAlignment(part.alignments[j]);
             block.setLineHeight(120,QTextBlockFormat::ProportionalHeight);
+            if (interactive) block.setProperty(page::sourceLine,sourceLine);
             cur.setBlockFormat(block);
             auto text = ink(t.ink,i == 0 ? QFont::DemiBold : QFont::Normal,s.size-1);
             renderRuns(cur,book,part.cells[i][j],text,qMax(1.,widths[j]-20),
-                       interactive ? Surface::Preview : Surface::Export);
+                       interactive ? Surface::Preview : Surface::Export,sourceLine);
         }
     }
     cursor.setPosition(table->lastPosition()+1);
@@ -309,7 +317,7 @@ void typesetDocument(QTextDocument *doc,const Publication &book,qreal width,bool
         QString marker;
         auto text = ink(t.ink);
         if (kind == Kind::Heading) {
-            block.setHeadingLevel(b.depth);
+            if (!part.id.isEmpty()) block.setHeadingLevel(b.depth);
             const auto height=QFontMetricsF(s.body(s.headingSize(b.depth)),device).height();
             block.setLineHeight(qMax(bodyHeight,height*1.10),QTextBlockFormat::MinimumHeight);
             block.setTopMargin(i ? gap+s.size*.55 : 0);
@@ -322,7 +330,7 @@ void typesetDocument(QTextDocument *doc,const Publication &book,qreal width,bool
             block.setTextIndent(-label.advance);
             block.setTopMargin(i ? gap+2 : 1);
             block.setBottomMargin(1);
-            if (interactive && kind==Kind::Task)
+            if (kind==Kind::Task)
                 block.setProperty(page::taskChecked,b.info!="[ ]");
             if (kind == Kind::Task && b.info != "[ ]") {
                 text.setFontStrikeOut(true);
@@ -368,7 +376,7 @@ void typesetDocument(QTextDocument *doc,const Publication &book,qreal width,bool
         }
         if (b.list()) {
             // Keep the selectable prefix and its advance for plain-text copy.
-            // In the reader the task box is painted independently of font fallback.
+            // Paint the box independently of font fallback in the reader, PDF and PNG.
             const QColor color=block.hasProperty(page::taskChecked) ? QColor(Qt::transparent) : t.accent;
             cursor.insertText(marker,ink(color,QFont::DemiBold));
         } else if (kind == Kind::Callout) {
@@ -379,7 +387,8 @@ void typesetDocument(QTextDocument *doc,const Publication &book,qreal width,bool
             cursor.insertText("["+b.info+"]  ",label);
         }
         const auto room=qMax(1.,width-block.leftMargin()-block.rightMargin()-8);
-        renderRuns(cursor,book,part.runs,text,room,interactive ? Surface::Preview : Surface::Export);
+        renderRuns(cursor,book,part.runs,text,room,interactive ? Surface::Preview : Surface::Export,
+                   b.first+(kind==Kind::Callout ? 1 : 0));
     }
     doc->setLayoutEnabled(true);
     doc->setModified(false);

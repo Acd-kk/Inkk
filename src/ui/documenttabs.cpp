@@ -1,6 +1,7 @@
 #include "documenttabs.h"
 #include "appearance.h"
 
+#include <QApplication>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -121,6 +122,9 @@ protected:
     void initStyleOption(QStyleOptionTab *option,int index) const override
     {
         QTabBar::initStyleOption(option,index);
+        // The bar spans all documents, but only a handful of slots intersect
+        // the viewport. Avoid measuring and eliding offscreen labels.
+        if (parentWidget() && !parentWidget()->rect().intersects(option->rect.translated(pos()))) return;
         auto name=tabText(index);
         const int room=qMax(1,option->rect.width()-49-(option->icon.isNull() ? 0 : 19));
         const auto &fm=option->fontMetrics;
@@ -312,18 +316,29 @@ bool TabStrip::eventFilter(QObject *obj,QEvent *event)
         const auto *wheel=static_cast<QWheelEvent *>(event);
         const bool pixels=!wheel->pixelDelta().isNull();
         const auto delta=pixels ? wheel->pixelDelta() : wheel->angleDelta();
-        const int amount=qAbs(delta.x())>qAbs(delta.y()) ? delta.x() : delta.y();
-        if (wheel->phase()==Qt::ScrollBegin || amount*remainder<0) remainder=0;
+        const bool across=qAbs(delta.x())>qAbs(delta.y());
+        const int amount=across ? delta.x() : delta.y();
         const int unit=pixels ? 54 : 120;
+        // A touchpad gesture and a wheel notch use different units. Carrying
+        // a partial notch across devices or axes can skip several tabs.
+        if (wheel->phase()==Qt::ScrollBegin || unit!=previousUnit ||
+            across!=horizontal || amount*remainder<0) remainder=0;
+        previousUnit=unit;
+        horizontal=across;
         remainder+=amount;
-        shift(-remainder/unit);
+        if (const int steps=remainder/unit) shift(-steps);
         remainder%=unit;
         event->accept();
         return true;
     }
+    if (obj==bar && event->type()==QEvent::MouseButtonPress) {
+        dragOrigin=static_cast<QMouseEvent *>(event)->globalPosition().toPoint();
+        dragStep.invalidate();
+    }
     if (obj==bar && event->type()==QEvent::MouseMove && bar->count()>capacity) {
         const auto *mouse=static_cast<QMouseEvent *>(event);
-        if (mouse->buttons().testFlag(Qt::LeftButton)) {
+        if (mouse->buttons().testFlag(Qt::LeftButton) &&
+            (mouse->globalPosition().toPoint()-dragOrigin).manhattanLength()>=QApplication::startDragDistance()) {
             const int x=mouse->pos().x()+bar->x();
             if ((x<15 || x>clip->width()-15) && (!dragStep.isValid() || dragStep.elapsed()>150)) {
                 shift(x<15 ? -1 : 1);

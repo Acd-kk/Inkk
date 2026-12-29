@@ -22,6 +22,8 @@ public:
 signals:
     void editRequested(const QString &path);
 private:
+    void resizeEvent(QResizeEvent *event) override;
+    void updateName();
     void step(int direction);
     bool load(const QString &path);
     MarkdownPreview *preview;
@@ -29,6 +31,7 @@ private:
     WritingStyle style;
     QString current;
     QStringList siblings;
+    qint64 folderStamp=-1;
 };
 
 class Desktop final : public QObject

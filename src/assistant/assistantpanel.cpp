@@ -9,6 +9,8 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QCryptographicHash>
+#include <QHideEvent>
 #include <QHBoxLayout>
 #include <QJsonObject>
 #include <QJsonDocument>
@@ -26,6 +28,7 @@
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QToolButton>
+#include <utility>
 
 namespace inkk {
 namespace {
@@ -41,6 +44,7 @@ QLabel *caption(const QString &text={})
     label->setTextFormat(Qt::PlainText);
     return label;
 }
+
 } // namespace
 
 AssistantPanel::AssistantPanel(MarkdownEditor *area,QWidget *parent)
@@ -57,9 +61,11 @@ AssistantPanel::AssistantPanel(MarkdownEditor *area,QWidget *parent)
     top->addWidget(title);
     top->addStretch();
     auto *clear = toolButton(Glyph::Plus,tr("新对话"),17);
+    clear->setObjectName("newConversation");
     top->addWidget(clear);
     top->addWidget(settings = toolButton(Glyph::Settings,tr("模型服务设置"),17));
     auto *close = toolButton(Glyph::Close,tr("收起面板"),16);
+    close->setObjectName("closeAssistant");
     top->addWidget(close);
     layout->addLayout(top);
     layout->addWidget(info=caption());
@@ -98,6 +104,7 @@ AssistantPanel::AssistantPanel(MarkdownEditor *area,QWidget *parent)
     attachments = new QPushButton(tr("附加参考"));
     contextRow->addWidget(attachments);
     inspect = new QPushButton(tr("预览发送内容"));
+    inspect->setObjectName("inspectRequest");
     contextRow->addWidget(inspect);
     box->addLayout(contextRow);
     retrieve = new QCheckBox(tr("从工作区匹配参考段落"));
@@ -177,6 +184,7 @@ AssistantPanel::AssistantPanel(MarkdownEditor *area,QWidget *parent)
     reviewLayout->addWidget(changes,1);
     auto *actions = new QHBoxLayout;
     auto *cancel = new QPushButton(tr("放弃修改"));
+    cancel->setObjectName("discardChanges");
     auto *copy = toolButton(Glyph::Copy,tr("复制完整改稿"),16);
     actions->addWidget(cancel);
     actions->addWidget(copy);
@@ -188,13 +196,28 @@ AssistantPanel::AssistantPanel(MarkdownEditor *area,QWidget *parent)
     reviewLayout->addLayout(actions);
     stack->addWidget(reviewPage);
     status = caption();
+    status->setAccessibleName(tr("写作助手"));
     status->hide();
     layout->addWidget(status);
     connect(clear,&QToolButton::clicked,this,[this]{ if (!client.busy() && !reviewing()) resetHistory(); });
-    connect(close,&QToolButton::clicked,this,&AssistantPanel::closeRequested);
+    connect(close,&QToolButton::clicked,this,[this] {
+        client.cancel();
+        emit closeRequested();
+    });
     connect(settings,&QToolButton::clicked,this,&AssistantPanel::configure);
     connect(intent,&QComboBox::currentIndexChanged,this,&AssistantPanel::chooseScope);
     connect(prompt,&QPlainTextEdit::textChanged,this,&AssistantPanel::chooseScope);
+    connect(editor,&QTextEdit::selectionChanged,this,[this] {
+        if (isVisible() && !scopePinned) chooseScope();
+    });
+    // Editing the request deliberately starts a new one. Background changes
+    // (editor, workspace, service) must not silently change an inspected request.
+    const auto changed=[this] {previewDigest.clear();};
+    connect(prompt,&QPlainTextEdit::textChanged,this,changed);
+    connect(intent,&QComboBox::activated,this,changed);
+    connect(scope,&QComboBox::activated,this,changed);
+    connect(retrieve,&QCheckBox::clicked,this,changed);
+    connect(useStyle,&QCheckBox::clicked,this,changed);
     connect(scope,&QComboBox::activated,this,[this](int index) {
         scopePinned=true;
         if (index==3 && intent->currentIndex()==1) intent->setCurrentIndex(0);
@@ -211,18 +234,36 @@ AssistantPanel::AssistantPanel(MarkdownEditor *area,QWidget *parent)
     connect(editor,&QTextEdit::textChanged,this,[this] { if (reviewing()) syncState(); });
     connect(&client,&ChatClient::fragment,this,[this](const QString &part) {
         if (lineEdits) return;
-        auto c = answer->textCursor();
+        auto *bar=answer->verticalScrollBar();
+        const auto selected=answer->textCursor();
+        const int anchor=selected.anchor(),position=selected.position();
+        const bool follow=!selected.hasSelection() && bar->value()>=bar->maximum()-2;
+        QTextCursor c(answer->document());
         c.movePosition(QTextCursor::End);
         c.insertText(part);
-        answer->setTextCursor(c);
-        answer->ensureCursorVisible();
+        if (follow) {
+            answer->setTextCursor(c);
+            answer->ensureCursorVisible();
+        } else if (selected.hasSelection() && (selected.anchor()!=anchor || selected.position()!=position)) {
+            c.setPosition(anchor);
+            c.setPosition(position,QTextCursor::KeepAnchor);
+            answer->setTextCursor(c);
+        }
     });
     connect(&client,&ChatClient::finished,this,&AssistantPanel::finish);
     new QShortcut(Qt::CTRL | Qt::Key_Return,prompt,this,&AssistantPanel::send,Qt::WidgetShortcut);
+    refreshService();
     resetHistory();
 }
 
 bool AssistantPanel::reviewing() const { return stack->currentIndex()==1; }
+
+void AssistantPanel::hideEvent(QHideEvent *event)
+{
+    // The splitter hides its children briefly when docking the drawer.
+    if (!event->spontaneous() && !property("movingDrawer").toBool()) client.cancel();
+    QWidget::hideEvent(event);
+}
 
 void AssistantPanel::resizeEvent(QResizeEvent *event)
 {
@@ -241,6 +282,9 @@ void AssistantPanel::fitConversation()
 void AssistantPanel::resetHistory()
 {
     history = {};
+    pendingPrompt.clear();
+    previewDigest.clear();
+    if (!reviewing()) revision={};
     scopePinned=false;
     retrieve->setChecked(false);
     context.clear();
@@ -248,6 +292,31 @@ void AssistantPanel::resetHistory()
     prompt->clear();
     status->hide();
     chooseScope();
+}
+
+void AssistantPanel::refreshService()
+{
+    const auto config=ChatConfig::load(false);
+    const auto key=config.serviceId();
+    if (serviceKey!=key && !serviceKey.isEmpty()) {
+        client.cancel();
+        history={};
+        context.clear();
+        retrieve->setChecked(false);
+        answer->clear();
+    }
+    serviceKey=key;
+    modelConfigured=!config.model.isEmpty();
+    serviceLabel=modelConfigured ? config.model+"  ·  "+config.url().host()
+                                 : tr("尚未连接模型。可以先使用离线改稿对比。");
+}
+
+QByteArray AssistantPanel::fingerprint(const ChatConfig &config,const QJsonArray &data) const
+{
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(config.serviceId().toUtf8());
+    hash.addData(config.request(data));
+    return hash.result();
 }
 
 void AssistantPanel::setTarget(const QString &name,const QString &root,const Theme &colors)
@@ -269,6 +338,7 @@ void AssistantPanel::setTarget(const QString &name,const QString &root,const The
     }
     title = name;
     theme = colors;
+    refreshService();
     loadStyle();
     syncState();
 }
@@ -276,7 +346,7 @@ void AssistantPanel::setTarget(const QString &name,const QString &root,const The
 void AssistantPanel::activate(bool rewrite)
 {
     if (reviewing() || client.busy()) return;
-    scopePinned=false;
+    scopePinned=!rewrite && scopePinned && scope->currentIndex()==3;
     intent->setCurrentIndex(rewrite ? 1 : 2);
     chooseScope();
     if (rewrite && prompt->toPlainText().isEmpty()) {
@@ -287,23 +357,24 @@ void AssistantPanel::activate(bool rewrite)
     syncState();
 }
 
-Revision AssistantPanel::selection() const
+Revision AssistantPanel::selection(int range) const
 {
     Revision r;
+    if (range==3) return r;
     r.document = editor->document();
     r.snapshot = editor->source();
     const auto c = editor->textCursor();
-    if (scope->currentIndex()==0) {
+    if (range==0) {
         r.start = c.selectionStart();
         r.end = c.selectionEnd();
-    } else if (scope->currentIndex()==1) {
+    } else if (range==1) {
         const auto &m = editor->manuscript();
         if (c.blockNumber()>=0 && c.blockNumber()<m.lines.size()) {
             const auto &part = m.at(c.blockNumber());
             r.start = m.start(part);
             r.end = m.end(part);
         }
-    } else if (scope->currentIndex()==2) r.end = int(r.snapshot.size());
+    } else if (range==2) r.end = int(r.snapshot.size());
     return r;
 }
 
@@ -321,20 +392,20 @@ void AssistantPanel::syncState()
     const bool edit = editIntent();
     useStyle->setEnabled(!client.busy() && edit);
     attachments->setText(context.isEmpty()?tr("附加参考"):tr("参考文稿 %1").arg(context.size()));
-    const auto name = QSettings().value("chat/model").toString();
-    const auto host = QUrl(QSettings().value("chat/server").toString()).host();
-    modelConfigured = !name.isEmpty();
-    info->setText(name.isEmpty() ? tr("尚未连接模型。可以先使用离线改稿对比。") : name+"  ·  "+host);
+    info->setText(serviceLabel);
     fitConversation();
-    if (!client.busy()) submit->setText(name.isEmpty()?tr("配置模型"):edit?tr("生成改稿"):tr("发送"));
+    if (!client.busy()) submit->setText(!modelConfigured?tr("配置模型"):edit?tr("生成改稿"):tr("发送"));
 }
 
 QJsonArray AssistantPanel::messages(const Revision &r,QString &error,QStringList *references) const
 {
     const auto promptText = prompt->toPlainText().trimmed();
     const bool editing = editIntent();
+    constexpr qsizetype limit=512*1024;
+    const auto tooLarge=[] { return tr("发送内容太长，请缩小范围、移除附件或新建对话。"); };
     if (promptText.isEmpty()) error=tr("请先填写问题或要求。");
-    else if (scope->currentIndex()!=3 && r.original().trimmed().isEmpty())
+    else if (promptText.size()+(r.end-r.start)>limit) error=tooLarge();
+    else if (scope->currentIndex()!=3 && QStringView(r.snapshot).mid(r.start,r.end-r.start).trimmed().isEmpty())
         error=tr("这个范围里没有文字，请选择其他范围。");
     if (!error.isEmpty()) return {};
     QJsonArray messages;
@@ -352,13 +423,13 @@ QJsonArray AssistantPanel::messages(const Revision &r,QString &error,QStringList
         content+=styleReference();
     }
     for (const auto &entry : context+retrieved(promptText)) {
+        if (content.size()+entry.text.size()>limit) {error=tooLarge();return {};}
         if (references) references->append(entry.name);
         content += "\n\n"+tr("参考文稿「%1」").arg(entry.name)+"\n"+entry.text;
     }
     if (scope->currentIndex()!=3) content += "\n\n"+tr("原文")+"\n"+(targeted?r.numbered():r.original());
     messages.append(message("user",content));
-    if (QJsonDocument(messages).toJson(QJsonDocument::Compact).size()>512*1024)
-        error=tr("发送内容太长，请缩小范围、移除附件或新建对话。");
+    if (QJsonDocument(messages).toJson(QJsonDocument::Compact).size()>limit) error=tooLarge();
     return messages;
 }
 
@@ -373,14 +444,17 @@ void AssistantPanel::busy(bool working)
 void AssistantPanel::send()
 {
     if (client.busy()) { client.cancel(); return; }
+    if (reviewing()) return;
     const auto config = ChatConfig::load();
     if (config.endpoint.isEmpty()) { configure(); return; }
     editor->finishCell();
-    revision = selection();
+    revision = selection(scope->currentIndex());
     QString error;
     QStringList names;
     const auto data = messages(revision,error,&names);
-    if (!error.isEmpty()) {status->setText(error);status->show();return;}
+    if (config.serviceId()!=serviceKey || (error.isEmpty() && !previewDigest.isEmpty() && fingerprint(config,data)!=previewDigest))
+        error=tr("发送内容或模型已变化，请重新预览后再发送。");
+    if (!error.isEmpty()) {revision={};status->setText(error);status->show();return;}
     status->hide();
     pendingPrompt = prompt->toPlainText().trimmed();
     rewriting = editIntent();
@@ -411,6 +485,7 @@ void AssistantPanel::finish(const QString &content,const QString &error)
 {
     busy(false);
     if (!error.isEmpty()) {
+        revision={};
         status->setText(error);
         status->show();
         return;
@@ -428,16 +503,15 @@ void AssistantPanel::finish(const QString &content,const QString &error)
         answer->setTextCursor(c);
     }
     prompt->clear();
+    previewDigest.clear();
     context.clear();
     retrieve->setChecked(false);
     if (lineEdits) review();
     else if (rewriting) {
-        auto text = content;
-        // A full-document rewrite should not silently add/remove its final newline.
-        if (revision.original().endsWith('\n') && !text.endsWith('\n')) text+="\n";
-        revision.compare(text);
+        revision.compareRewrite(content);
         review();
     } else {
+        revision={};
         history.append(message("user",pendingPrompt));
         history.append(message("assistant",content));
         while (history.size()>12) { history.removeFirst(); history.removeFirst(); }
@@ -447,7 +521,9 @@ void AssistantPanel::finish(const QString &content,const QString &error)
 
 void AssistantPanel::pasteDraft()
 {
+    editor->finishCell();
     const int range = scope->currentIndex()==3 ? (editor->textCursor().hasSelection()?0:2) : scope->currentIndex();
+    auto original=selection(range);
     Dialog box(this,tr("离线改稿对比"));
     auto *layout = box.column();
     layout->addWidget(caption(tr("比较范围为「%1」。请粘贴这个范围的完整新版本。").arg(scope->itemText(range))));
@@ -459,21 +535,27 @@ void AssistantPanel::pasteDraft()
     go->setEnabled(false);
     connect(input,&QPlainTextEdit::textChanged,&box,[=] { go->setEnabled(!input->document()->isEmpty()); });
     box.resize(540,405);
-    if (box.exec()==QDialog::Accepted) compare(input->document()->toRawText().replace(QChar::ParagraphSeparator,'\n'));
+    if (box.exec()==QDialog::Accepted)
+        compare(std::move(original),input->document()->toRawText().replace(QChar::ParagraphSeparator,'\n'));
 }
 
 void AssistantPanel::compare(const QString &draft)
 {
-    if (client.busy()) return;
-    const int current=scope->currentIndex();
-    if (current==3) scope->setCurrentIndex(editor->textCursor().hasSelection()?0:2);
-    revision = selection();
-    scope->setCurrentIndex(current);
-    if (scope->currentIndex()==0 && revision.start==revision.end) {
+    if (client.busy() || reviewing()) return;
+    editor->finishCell();
+    const int range=scope->currentIndex()==3 ? (editor->textCursor().hasSelection()?0:2) : scope->currentIndex();
+    compare(selection(range),draft);
+}
+
+void AssistantPanel::compare(Revision original,const QString &draft)
+{
+    if (client.busy() || reviewing()) return;
+    if (scope->currentIndex()==0 && original.start==original.end) {
         status->setText(tr("请先选中要比较的原文。"));
         status->show();
         return;
     }
+    revision=std::move(original);
     revision.compare(draft);
     review();
 }

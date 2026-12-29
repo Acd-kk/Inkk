@@ -5,7 +5,6 @@
 #include "editor/markdowneditor.h"
 #include "preview/markdownpreview.h"
 #include "ui/dialog.h"
-#include "ui/resultdelegate.h"
 #include "ui/workspacetree.h"
 #include "ui/workspacebrowser.h"
 #include "workspace/notelinks.h"
@@ -18,17 +17,13 @@
 #include <QFutureWatcher>
 #include <QtConcurrentRun>
 #include <QLabel>
-#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
-#include <QScreen>
 #include <QScrollBar>
-#include <QShortcut>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QScopedValueRollback>
 #include <QUrl>
-#include <QVBoxLayout>
 
 namespace inkk {
 namespace {
@@ -181,7 +176,68 @@ void MainWindow::populateDocuments()
     const int scroll = documents->verticalScrollBar()->value();
     const bool workspaceOpen = !library.root.isEmpty();
     const auto saved=settings.value("workspacePins").toStringList();
-    pins=workspaceOpen ? QSet<QString>(saved.begin(),saved.end()) : QSet<QString>{};
+    const auto nextPins=workspaceOpen ? QSet<QString>(saved.begin(),saved.end()) : QSet<QString>{};
+    documents->setToolTip(library.limited ? tr("已达到索引上限，部分文件只按名称搜索。") : QString());
+    const auto delta=documents->updateListing(library);
+    // A press can defer several consecutive updates. Compare with the last
+    // applied directory notification, not just the last completed scan.
+    const auto revision=workspace.directoryRevision();
+    const bool relist=documents->property("directoryRevision").toULongLong()!=revision;
+    if (relist) documents->setProperty("directoryRevision",revision);
+    if (delta && sameRoot && workspaceOpen && pins==nextPins) {
+        // A body-only edit outside these branches cannot change their rows.
+        // In particular, don't cancel a pending batch in a large folder.
+        const QDir dir(library.root);
+        bool lazyLoaded=false;
+        if (relist) for (const auto &relative:library.deferredFolders) {
+            const auto *item=treePaths.value(dir.filePath(relative));
+            if (item && item->data(0,FolderStatus).toInt()!=Deferred) {
+                lazyLoaded=true;
+                break;
+            }
+        }
+        if (!lazyLoaded && delta->added.isEmpty() && delta->removed.isEmpty()) return;
+        // Pinned additions may need to precede folders as well as files.
+        const bool rebuild=std::any_of(delta->added.cbegin(),delta->added.cend(),[&](qsizetype row) {
+            const auto &rel=library.paths.at(row);
+            const auto slash=rel.lastIndexOf('/');
+            return pins.contains(dir.filePath(rel)) ||
+                   (slash>=0 && !treePaths.contains(dir.filePath(rel.left(slash))));
+        });
+        if (!lazyLoaded && !rebuild && !treePaths.isEmpty()) {
+            const QSignalBlocker guard(documents);
+            const QPersistentModelIndex anchor=documents->indexAt(QPoint(documents->viewport()->width()/2,0));
+            const int offset=documents->visualRect(anchor).top();
+            const QPersistentModelIndex selected=documents->currentIndex();
+            for (const auto &rel:delta->removed) delete treePaths.take(dir.filePath(rel));
+            // Work backwards so the next unpinned sibling already exists.
+            // Files in each directory are contiguous in the scan result.
+            for (auto it=delta->added.crbegin();it!=delta->added.crend();++it) {
+                const auto &rel=library.paths.at(*it);
+                const auto slash=rel.lastIndexOf('/');
+                const auto prefix=rel.left(slash+1);
+                auto *parent=slash<0 ? documents->invisibleRootItem() : treePaths.value(dir.filePath(rel.left(slash)));
+                int position=parent->childCount();
+                for (auto i=*it+1;i<library.paths.size();++i) {
+                    const auto &next=library.paths.at(i);
+                    if (!next.startsWith(prefix) || next.lastIndexOf('/')!=slash) break;
+                    auto *sibling=treePaths.value(dir.filePath(next));
+                    if (!sibling || sibling->data(0,WorkspaceTree::Pinned).toBool()) continue;
+                    position=parent->indexOfChild(sibling);
+                    break;
+                }
+                parent->insertChild(position,makeWorkspaceItem(dir.filePath(rel),false));
+            }
+            if (!selected.isValid()) selectDocument(false);
+            if (scroll>0 && anchor.isValid()) {
+                documents->scrollTo(anchor,QAbstractItemView::PositionAtTop);
+                auto *bar=documents->verticalScrollBar();
+                bar->setValue(bar->value()-offset);
+            }
+            return;
+        }
+    }
+    pins=nextPins;
     ++treeRevision;
     const bool firstListing = !sameRoot || treePaths.isEmpty();
     if (!sameRoot) expandedPaths.clear();
@@ -233,7 +289,6 @@ void MainWindow::populateDocuments()
     filesTop->setVisible(!empty && fileSection->isChecked());
     sideTitle->setVisible(filesTop->isHidden());
     documents->setVisible(!empty);
-    documents->setToolTip(library.limited ? tr("已达到索引上限，部分文件只按名称搜索。") : QString());
     if (sameRoot) documents->verticalScrollBar()->setValue(scroll);
     if (auto *item = treePaths.value(keyboardPath)) documents->setCurrentItem(visibleAncestor(item));
     else selectDocument(firstListing);
@@ -439,159 +494,4 @@ void MainWindow::openLink(const QString &target)
     else jumpHeading(index);
 }
 
-void MainWindow::paletteDialog(bool commandMode, bool fullText)
-{
-    struct Choice {
-        QString title, detail, path, text;
-        int tab = -1;
-        QAction *action = nullptr;
-    };
-    QList<Choice> pool;
-    if (!commandMode) {
-        QSet<QString> seen;
-        for (int i = 0; i < notes.size(); ++i) {
-            const auto &n = notes[i];
-            auto info=tr("已打开");
-            if (!n->path.isEmpty()) info+="  ·  "+QDir::toNativeSeparators(QFileInfo(n->path).absolutePath());
-            pool.append({n->title(),info,n->path,fullText ? n->text() : QString(),i});
-            seen.insert(n->path);
-        }
-        for (const auto &entry : workspace.library().files) {
-            if (seen.contains(entry.path)) continue;
-            seen.insert(entry.path);
-            pool.append({entry.title,entry.relative,entry.path,entry.text});
-        }
-        if (!fullText && !workspace.path().isEmpty()) {
-            const QDir root(workspace.path());
-            for (QTreeWidgetItemIterator it(documents); *it; ++it) {
-                if ((*it)->data(0,Type)!="file") continue;
-                const auto path=(*it)->data(0,Value).toString();
-                if (seen.contains(path)) continue;
-                seen.insert(path);
-                pool.append({(*it)->text(0),root.relativeFilePath(path),path,{}});
-            }
-        }
-        const auto recent = settings.value("recent").toStringList();
-        if (!fullText) for (const auto &path : recent)
-            if (!seen.contains(path)) pool.append({QFileInfo(path).fileName(),path,path,{}});
-    }
-    if (!fullText) {
-        for (auto *a : commands) {
-            if (!a->isEnabled() || a->property("key").toString()=="palette" ||
-                a->property("key").toString()=="quick") continue;
-            pool.append({a->text(),a->shortcut().toString(QKeySequence::NativeText),
-                a->property("key").toString(),{},-1,a});
-        }
-    }
-    Dialog box(this,action[commandMode ? "palette" : fullText ? "fullSearch" : "quick"]->text(),Dialog::Popover);
-    box.setObjectName("commandPalette");
-    auto *col=box.column();
-    col->setSpacing(9);
-    auto *query = new QLineEdit;
-    query->setObjectName("commandSearch");
-    query->setClearButtonEnabled(true);
-    query->setMinimumHeight(30);
-    query->setPlaceholderText(commandMode ? tr("搜索命令或快捷键") : fullText ?
-        tr("搜索工作区正文") : tr("搜索文件或命令，输入 > 只看命令"));
-    auto *results = new QListWidget;
-    results->setObjectName("commandResults");
-    results->setItemDelegate(new ResultDelegate(style.colors,results));
-    results->setAccessibleName(box.windowTitle());
-    results->setMouseTracking(true);
-    results->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    results->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    results->setFocusPolicy(Qt::NoFocus);
-    results->setTextElideMode(Qt::ElideMiddle);
-    results->setSpacing(0);
-    results->viewport()->setCursor(Qt::PointingHandCursor);
-    auto *hint = new QLabel;
-    hint->setObjectName("status");
-    col->addWidget(query);
-    col->addWidget(results,1);
-    col->addWidget(hint);
-    auto refresh = [&] {
-        struct Match { int id,score,pos; };
-        QList<Match> matches;
-        auto pattern = query->text().trimmed();
-        const bool commandFilter=!fullText && pattern.startsWith('>');
-        if (commandFilter) pattern=pattern.mid(1).trimmed();
-        for (int i = 0; i < pool.size(); ++i) {
-            const auto &e = pool[i];
-            if (commandFilter && !e.action) continue;
-            if (fullText && !pattern.isEmpty()) {
-                int start = 0, found = 0;
-                while ((start = e.text.indexOf(pattern,start,Qt::CaseInsensitive)) >= 0) {
-                    matches.append({i,i,start});
-                    start += pattern.length();
-                    if (++found == 100 || matches.size() == 1000) break;
-                }
-                if (matches.size() >= 1000) break;
-            } else {
-                int score = fuzzyMatch(e.title+" "+e.detail+" "+e.path,pattern);
-                if (score >= 0) matches.append({i,score,-1});
-            }
-        }
-        std::stable_sort(matches.begin(),matches.end(),[](const Match &a,const Match &b){return a.score<b.score;});
-        results->clear();
-        const auto check = icon(Glyph::Check,style.colors.accent,17);
-        for (const auto &m : matches.mid(0,250)) {
-            const auto &e = pool[m.id];
-            const auto desc = m.pos < 0 ? e.detail : e.text.mid(qMax(0,m.pos-14),70).simplified();
-            auto *item = new QListWidgetItem(e.action ? e.action->isChecked() ? check : QIcon() : fileIcon(e.path),e.title,results);
-            item->setData(Type,m.id);
-            item->setData(Value,m.pos);
-            item->setData(ResultDelegate::Detail,desc);
-            item->setData(ResultDelegate::CommandRow,e.action!=nullptr);
-            item->setData(Qt::AccessibleTextRole,e.title+" "+desc);
-            const int line=results->fontMetrics().height();
-            item->setSizeHint({0,e.action ? qMax(35,line+13) : qMax(52,2*line+12)});
-            item->setToolTip(e.action ? e.title : e.path);
-        }
-        if (results->count()) results->setCurrentRow(0);
-        hint->setText(matches.isEmpty() ? tr("没有匹配结果") :
-            tr("  %1 项    ↑ ↓ 选择    Enter 打开    Esc 取消").arg(matches.size()));
-    };
-    QTimer debounce;
-    debounce.setSingleShot(true);
-    connect(&debounce,&QTimer::timeout,&box,refresh);
-    connect(query,&QLineEdit::textChanged,&box,[&]{
-        if (fullText && pool.size()>200) debounce.start(85);
-        else refresh();
-    });
-    connect(query,&QLineEdit::returnPressed,&box,[&]{
-        if (debounce.isActive()) refresh();
-        if (results->currentItem()) box.accept();
-    });
-    connect(results,&QListWidget::itemClicked,&box,&QDialog::accept);
-    for (auto key : {Qt::Key_Up,Qt::Key_Down})
-        new QShortcut(key,&box,[&,key]{
-            const int count = results->count();
-            if (count) results->setCurrentRow((results->currentRow()+(key == Qt::Key_Up ? -1 : 1)+count)%count);
-        });
-    refresh();
-    box.setPanelSize({qMin(630,width()-70),qMin(height()-115,485)},results);
-    const auto area=screen()->availableGeometry();
-    const auto at=mapToGlobal(QPoint((width()-box.width())/2,qMin(height()/6,95)-Dialog::Shadow));
-    box.move(qBound(area.left(),at.x(),qMax(area.left(),area.right()+1-box.width())),
-             qBound(area.top(),at.y(),qMax(area.top(),area.bottom()+1-box.height())));
-    query->setFocus();
-    if (box.exec() != QDialog::Accepted || !results->currentItem()) return;
-    const auto *item = results->currentItem();
-    const auto choice = pool[item->data(Type).toInt()];
-    const int pos = item->data(Value).toInt();
-    if (choice.action) {
-        choice.action->trigger();
-        return;
-    }
-    if (choice.tab >= 0) switchTab(choice.tab);
-    else if (!openPath(choice.path)) return;
-    if (pos >= 0 && active && !active->previewOnly) {
-        if (view == Preview) switchView(View(active->editMode));
-        editor->jumpTo(pos);
-        auto c = editor->textCursor();
-        c.setPosition(qMin(editor->document()->characterCount()-1,pos+int(query->text().trimmed().size())),
-                      QTextCursor::KeepAnchor);
-        editor->setTextCursor(c);
-    }
-}
 } // namespace inkk

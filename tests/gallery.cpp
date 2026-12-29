@@ -739,6 +739,43 @@ flowchart LR
         return sidebar->grab(area).save("gallery/folders.png") ? 0 : 67;
     }
     auto run=[&](QString key){w.findChild<QAction *>("action."+key)->trigger();};
+    if (app.arguments().contains("--search")) {
+        auto sample=[&](const QString &name,const QString &query,auto open) {
+            bool saved=false;
+            QTimer shot;
+            shot.setSingleShot(true);
+            QObject::connect(&shot,&QTimer::timeout,&w,[&] {
+                for (auto *box:w.findChildren<Dialog *>()) {
+                    if (!box->isVisible()) continue;
+                    if (auto *input=box->findChild<QLineEdit *>("commandSearch")) input->setText(query);
+                    QTest::qWait(120);
+                    auto image=w.grab();
+                    QPainter painter(&image);
+                    painter.drawPixmap(w.mapFromGlobal(box->mapToGlobal(QPoint())),box->grab());
+                    painter.end();
+                    saved=image.save("gallery/"+name+".png");
+                    box->reject();
+                    return;
+                }
+            });
+            shot.start(100);
+            open();
+            return saved;
+        };
+        w.resize(1024,720);
+        if (!sample("quick","",[&]{run("quick");})) return 72;
+        if (!sample("commands","插入",[&]{run("palette");})) return 73;
+        if (!sample("search","录音",[&]{run("fullSearch");})) return 74;
+        auto *stats=w.findChild<QToolButton *>("statisticsButton");
+        ed->setTextCursor(ed->document()->find("卷帘门一扇接一扇往上卷"));
+        if (!stats || !sample("statistics","",[&]{stats->click();})) return 75;
+        ed->moveCursor(QTextCursor::Start);
+        run("theme");
+        if (!sample("search-dark","录音",[&]{run("fullSearch");})) return 76;
+        w.resize(480,345);
+        if (!sample("search-compact","录音",[&]{run("fullSearch");})) return 77;
+        return 0;
+    }
     if (app.arguments().contains("--library")) {
         run("browse");
         auto *view=w.findChild<QListView *>("folderItems");

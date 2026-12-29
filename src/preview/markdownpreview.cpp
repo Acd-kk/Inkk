@@ -55,29 +55,17 @@ MarkdownPreview::MarkdownPreview(QWidget *parent, Column layout) : QTextBrowser(
                 QToolTip::showText(QCursor::pos(),tr("代码已复制"),this);
             }
         } else if (url.scheme() == "inkk-figure") {
-            const int id = url.path().toInt();
-            if (id<0 || id>=book.assets.size()) return;
-            int line = 0;
-            for (const auto &s : std::as_const(book.sections)) {
-                auto matches=[id](const auto &r){return r.figure==id;};
-                bool found=std::any_of(s.runs.cbegin(),s.runs.cend(),matches);
-                for (const auto &row:s.cells) {
-                    for (const auto &cell:row)
-                        if (std::any_of(cell.cbegin(),cell.cend(),matches)) { found=true; break; }
-                    if (found) break;
-                }
-                if (found) {
-                    line = s.block.first;
-                    break;
-                }
-            }
+            bool validId=false,validLine=false;
+            const int id=url.path().toInt(&validId);
+            const int line=url.fragment().toInt(&validLine);
+            if (!validId || id<0 || id>=book.assets.size() || !validLine || line<0) return;
             auto asset = book.assets[id];
             emit figureRequested(asset.figure,asset.source,line);
         } else if (url.toString().startsWith('#')) {
             const auto fragment=url.fragment(QUrl::FullyDecoded);
             QList<Heading> sections;
             for (const auto &section : std::as_const(book.sections))
-                if (section.block.kind==Kind::Heading)
+                if (section.block.kind==Kind::Heading && !section.id.isEmpty())
                     sections.append({section.block.depth,0,withoutMarkup(section.text),section.id});
             const int index=headingIndex(sections,fragment);
             if (index>=0) scrollToHeading(index);
@@ -420,11 +408,8 @@ void MarkdownPreview::paintEvent(QPaintEvent *event)
         r.translate(0,-verticalScrollBar()->value());
         if (r.top()>viewport()->height()) break;
         const auto f = b.blockFormat();
-        if (f.hasProperty(page::taskChecked) && b.layout()->lineCount()) {
-            const auto line=b.layout()->lineAt(0);
-            const qreal middle=r.top()+line.y()+line.height()/2;
-            const auto box=page::taskBounds(r.left()+f.leftMargin(),middle,style.size);
-            page::drawTask(p,box,f.boolProperty(page::taskChecked),style.colors);
+        if (f.hasProperty(page::taskChecked)) {
+            page::drawTaskMarker(p,b,r,style);
         } else if (f.boolProperty(page::horizontalRule)) {
             page::drawRule(p,QRectF(0,r.top(),viewport()->width(),r.height()),style.colors.border);
         } else if (f.hasProperty(QTextFormat::BlockCodeLanguage)) {

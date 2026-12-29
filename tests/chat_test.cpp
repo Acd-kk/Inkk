@@ -1,21 +1,29 @@
 #include "assistant/chat.h"
+#include "app/mainwindow.h"
 #include "integrations/imagehost.h"
 #include "assistant/assistantpanel.h"
 #include "editor/markdowneditor.h"
+#include <QApplication>
+#include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QFile>
+#include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QRandomGenerator>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkProxy>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTest>
+#include <QTimer>
 
 using namespace inkk;
 
@@ -196,6 +204,123 @@ data: {"candidates":[{"content":{"parts":[{"text":"出"}]},"finishReason":"STOP"
         QVERIFY(!client.busy());
     }
 
+    void multilineAndInterruptedFrames()
+    {
+        const QByteArray frames="\xef\xbb\xbf" "data: {\n"
+            "data:   \"choices\": [{\"delta\":{\"content\":\"第一行 {\\\"例子\\\"} [ ]\"}}]\n"
+            "data: }\n\ndata: [DONE]\n";
+        StreamDecoder stream;
+        for (char c:frames) stream.feed(QByteArray(1,c));
+        QVERIFY2(stream.error.isEmpty(),qPrintable(stream.error));
+        QVERIFY(stream.complete);
+        QCOMPARE(stream.text,"第一行 {\"例子\"} [ ]");
+
+        StreamDecoder indented;
+        indented.feed("{\n  \"choices\": [\n    {\"message\":{\"content\":\"完整答复\"}}\n  ]\n}",true);
+        QVERIFY(indented.complete && indented.error.isEmpty());
+        QCOMPARE(indented.text,"完整答复");
+
+        StreamDecoder partial;
+        partial.feed("data: {\"choices\": [\n\ndata: [DONE]\n",true);
+        QVERIFY(!partial.complete && !partial.error.isEmpty());
+        StreamDecoder invalid;
+        invalid.feed("{\"message\":{\"content\":\"abc\\u0000x\"},\"done\":true}",true);
+        QVERIFY(!invalid.error.isEmpty());
+    }
+
+    void terminalFrameAndReentrantCancel()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ChatConfig config{Provider::Compatible,QString("http://127.0.0.1:%1/v1").arg(server.serverPort()),"loop"};
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            auto *sock=server.nextPendingConnection();
+            connect(sock,&QTcpSocket::readyRead,sock,[sock] {
+                sock->readAll();
+                if (sock->property("answered").toBool()) return;
+                sock->setProperty("answered",true);
+                const QByteArray response="data: {\"choices\":[{\"delta\":{\"content\":\"答复\"}}]}\n\ndata: [DONE]\n\n";
+                // No closing chunk. The UI can finish as soon as the stream ends.
+                sock->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+                            +QByteArray::number(response.size(),16)+"\r\n"+response+"\r\n");
+            });
+        });
+        ChatClient client;
+        QSignalSpy finished(&client,&ChatClient::finished);
+        QSignalSpy fragments(&client,&ChatClient::fragment);
+        connect(&client,&ChatClient::fragment,&client,[&] {client.cancel();},Qt::SingleShotConnection);
+        client.send(config,{});
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(),1,5000);
+        QVERIFY(!finished.first().at(1).toString().isEmpty());
+        QVERIFY(!client.busy());
+        client.send(config,{});
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(),2,5000);
+        QCOMPARE(finished.last().at(0).toString(),"答复");
+        QCOMPARE(finished.last().at(1).toString(),QString());
+        QCOMPARE(fragments.size(),2);
+        QVERIFY(!client.busy());
+    }
+
+    void previewDriftAndClosing()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSettings cfg;
+        const auto cleanup=qScopeGuard([&] {cfg.remove("chat");});
+        cfg.setValue("chat/server",QString("http://127.0.0.1:%1/v1").arg(server.serverPort()));
+        cfg.setValue("chat/model","local");
+        MarkdownEditor ed;
+        ed.load("正文不变");
+        AssistantPanel panel(&ed);
+        panel.setTarget("稿件.md",{},themeFor(false));
+        panel.resize(420,600);
+        panel.show();
+        panel.activate(false);
+        QString reference="封面示例 A";
+        panel.available=[&] {
+            return QList<Attachment>{{"例子.md",reference,true,true},
+                {"其他目录.md","封面 confidential outside",true,false},
+                {"笔记\\.private\\记录.txt","封面 confidential hidden"}};
+        };
+        auto *prompt=panel.findChild<QPlainTextEdit *>("assistantPrompt");
+        auto *submit=panel.findChild<QPushButton *>("primary");
+        auto *inspect=panel.findChild<QPushButton *>("inspectRequest");
+        auto *retrieve=panel.findChild<QCheckBox *>("retrieve");
+        QVERIFY(prompt && submit && inspect && retrieve);
+        prompt->setPlainText("封面如何设计？");
+        retrieve->click();
+        auto preview=[&] {
+            QString shown;
+            QTimer::singleShot(0,&panel,[&] {
+                auto *box=panel.findChild<QDialog *>("requestPreview");
+                if (!box) {
+                    if (auto *widget=QApplication::activeModalWidget()) widget->close();
+                    return;
+                }
+                if (auto *view=box->findChild<QPlainTextEdit *>("requestContent")) shown=view->toPlainText();
+                box->accept();
+            });
+            inspect->click();
+            QVERIFY(shown.contains(reference));
+            QVERIFY(!shown.contains("confidential"));
+            QVERIFY(!shown.contains("正文不变"));
+        };
+        preview();
+        reference="封面示例 B";
+        submit->click();
+        QVERIFY(prompt->isEnabled());
+        QVERIFY(!server.hasPendingConnections());
+        preview();
+        submit->click();
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(),5000);
+        QVERIFY(!prompt->isEnabled());
+        panel.hide();
+        QVERIFY(prompt->isEnabled());
+        QCOMPARE(prompt->toPlainText(),"封面如何设计？");
+        QCOMPARE(ed.source(),"正文不变");
+        QVERIFY(!panel.reviewing());
+    }
+
     void reviewIsScopedAndUndoable()
     {
         MarkdownEditor ed;
@@ -216,11 +341,132 @@ data: {"candidates":[{"content":{"parts":[{"text":"出"}]},"finishReason":"STOP"
         auto *apply=panel.findChild<QPushButton *>("applyChanges");
         QVERIFY(apply && apply->isEnabled());
         QCOMPARE(ed.source(),original);
+        panel.compare("老句一\n不变\n老句二");
+        QVERIFY(panel.reviewing());
         apply->click();
         QCOMPARE(ed.source(),"标题\n新句一\n不变\n老句二\n尾声");
         ed.undo();
         QCOMPARE(ed.source(),original);
     }
+
+    void configureKeepsQuestionOnly()
+    {
+        QSettings cfg;
+        cfg.remove("chat");
+        const auto demo=qApp->property("inkkDemo");
+        qApp->setProperty("inkkDemo",true);
+        const auto cleanup=qScopeGuard([&] {
+            cfg.remove("chat");
+            qApp->setProperty("inkkDemo",demo);
+        });
+        MarkdownEditor editor;
+        editor.load("confidential selection");
+        editor.selectAll();
+        AssistantPanel panel(&editor);
+        panel.setTarget("笔记.md",{},themeFor(false));
+        panel.activate(false);
+        auto *scope=panel.findChild<QComboBox *>("assistantScope");
+        auto *prompt=panel.findChild<QPlainTextEdit *>("assistantPrompt");
+        QVERIFY(scope && prompt);
+        scope->setCurrentIndex(3);
+        scope->activated(3);
+        prompt->setPlainText("翻译这句话");
+        QTimer::singleShot(0,&panel,[&] {
+            auto *box=panel.findChild<QDialog *>();
+            if (!box) {
+                if (auto *modal=QApplication::activeModalWidget()) modal->close();
+                return;
+            }
+            auto *address=box->findChild<QLineEdit *>("chatAddress");
+            auto *model=box->findChild<QLineEdit *>("chatModel");
+            auto *save=box->findChild<QPushButton *>("dialogPrimary");
+            if (!address || !model || !save) { box->reject(); return; }
+            address->setText("http://127.0.0.1:11434/v1");
+            model->setText("local");
+            save->click();
+            if (box->isVisible()) box->reject();
+        });
+        panel.configure();
+        QCOMPARE(cfg.value("chat/model").toString(),"local");
+        QCOMPARE(scope->currentIndex(),3);
+        QCOMPARE(prompt->toPlainText(),"翻译这句话");
+        QString preview;
+        QTimer::singleShot(0,&panel,[&] {
+            auto *box=panel.findChild<QDialog *>("requestPreview");
+            if (!box) {
+                if (auto *modal=QApplication::activeModalWidget()) modal->close();
+                return;
+            }
+            if (auto *view=box->findChild<QPlainTextEdit *>("requestContent")) preview=view->toPlainText();
+            box->accept();
+        });
+        panel.findChild<QPushButton *>("inspectRequest")->click();
+        QVERIFY(preview.contains("翻译这句话"));
+        QVERIFY(!preview.contains("confidential"));
+    }
+
+    void resizeWhileWaiting()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSettings cfg;
+        const auto cleanup=qScopeGuard([&]{cfg.remove("chat");});
+        cfg.setValue("chat/server",QString("http://127.0.0.1:%1/v1").arg(server.serverPort()));
+        cfg.setValue("chat/model","loop");
+        MainWindow window;
+        window.resize(1100,620);
+        window.show();
+        auto *open=window.findChild<QAction *>("action.assistant");
+        auto *panel=window.findChild<AssistantPanel *>();
+        QVERIFY(open && panel);
+        open->trigger();
+        QTRY_VERIFY(panel->isVisible());
+        auto *prompt=panel->findChild<QPlainTextEdit *>("assistantPrompt");
+        auto *submit=panel->findChild<QPushButton *>("primary");
+        QVERIFY(prompt && submit);
+        prompt->setPlainText("仅提问");
+        submit->click();
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(),5000);
+        QVERIFY(!prompt->isEnabled());
+        auto *drawer=panel->parentWidget();
+        auto *docked=drawer->parentWidget();
+        window.resize(640,620);
+        QTRY_VERIFY(drawer->parentWidget()!=docked);
+        QVERIFY(!prompt->isEnabled());
+        window.resize(1100,620);
+        QTRY_COMPARE(drawer->parentWidget(),docked);
+        QVERIFY(!prompt->isEnabled());
+        open->trigger();
+        QTRY_VERIFY(!panel->isVisible());
+        QVERIFY(prompt->isEnabled());
+        QCOMPARE(prompt->toPlainText(),"仅提问");
+    }
+
+#ifdef Q_OS_UNIX
+    void symlinkIsManualOnly()
+    {
+        QTemporaryDir workspace;
+        QVERIFY(workspace.isValid());
+        QFile outside(dir.filePath("other.md"));
+        QVERIFY(outside.open(QIODevice::WriteOnly));
+        outside.write("external draft");
+        outside.close();
+        const auto link=workspace.filePath("alias.md");
+        QVERIFY(QFile::link(outside.fileName(),link));
+        MainWindow window;
+        QVERIFY(window.openPath(workspace.path()));
+        QVERIFY(window.openPath(link));
+        window.findChild<QAction *>("action.new")->trigger();
+        const auto choices=window.findChild<AssistantPanel *>()->available();
+        for (const auto &file:choices) {
+            if (file.text!="external draft") continue;
+            QVERIFY(file.opened);
+            QVERIFY(!file.inWorkspace);
+            return;
+        }
+        QFAIL("Manual attachment missing");
+    }
+#endif
 
     void automaticScope()
     {
@@ -242,9 +488,35 @@ data: {"candidates":[{"content":{"parts":[{"text":"出"}]},"finishReason":"STOP"
         scope->activated(3);
         prompt->setPlainText("翻译成中文");
         QCOMPARE(scope->currentIndex(),3);
+        panel.activate(false);
+        QCOMPARE(scope->currentIndex(),3);
         panel.compare("新句\n文稿");
         QCOMPARE(scope->currentIndex(),3);
         QVERIFY(panel.reviewing());
+    }
+
+    void preserveSelectionBoundaries()
+    {
+        MarkdownEditor editor;
+        const QString text="🌊原文尾部\n\n";
+        editor.load(text);
+        Revision phrase{editor.document(),text,2,4};
+        phrase.compareRewrite("替换\r\n");
+        QCOMPARE(phrase.proposal,"替换");
+        editor.setReadOnly(true);
+        QVERIFY(!phrase.apply(&editor,phrase.changes));
+        editor.setReadOnly(false);
+        QVERIFY(phrase.apply(&editor,phrase.changes));
+        QCOMPARE(editor.source(),"🌊替换尾部\n\n");
+        editor.undo();
+        QCOMPARE(editor.source(),text);
+        Revision full{editor.document(),text,0,int(text.size())};
+        full.compareRewrite("新文");
+        QCOMPARE(full.proposal,"新文\n\n");
+        Revision partial{editor.document(),text,1,4};
+        partial.compare("新文");
+        QVERIFY(!partial.apply(&editor,partial.changes));
+        QCOMPARE(editor.source(),text);
     }
 
     void editProtocol()

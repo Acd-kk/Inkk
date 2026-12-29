@@ -3,6 +3,7 @@
 #include "editor/markdowneditor.h"
 #include "ui/dialog.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -118,6 +119,10 @@ void MainWindow::renameEntry(const QString &source)
             if (name==current) return {};
             if (QFileInfo::exists(target) || QFileInfo(target).isSymLink())
                 return tr("此位置已有同名文件或文件夹。");
+            // A deleted file (or a whole missing directory) can still have
+            // live tabs with unsaved edits and the old save destination.
+            for (const auto &note:std::as_const(notes))
+                if (inside(note->path,target)) return tr("这个文件已在另一个标签页中打开。");
             if (!info.absoluteDir().rename(current,name)) return tr("无法重命名，请检查写入权限。");
             return {};
         });
@@ -174,6 +179,14 @@ void MainWindow::remapPaths(const QString &from,const QString &to)
             note->lastDraftRevision=-1;
         }
     }
+    // Forget trashed locations and stale history at a reused destination.
+    // Guides have no filesystem path and stay in the reopen stack.
+    closedTabs.removeIf([&](const ClosedTab &tab){
+        return tab.guide<0 && inside(tab.path,to.isEmpty() ? from : to);
+    });
+    if (!to.isEmpty())
+        for (auto &tab:closedTabs) tab.path=replace(tab.path);
+    action["reopenTab"]->setEnabled(!closedTabs.isEmpty());
     for (const auto *key:{"recent","recentFolders","session/paths","workspacePins"}) {
         auto names=settings.value(key).toStringList();
         for (auto &path:names) path=replace(path);

@@ -2,6 +2,7 @@
 #include "app/mainwindow.h"
 #include "documents/guides.h"
 #include "editor/markdowneditor.h"
+#include "integrations/desktop.h"
 #include "integrations/vault.h"
 #include "preview/markdownpreview.h"
 #include "ui/appearance.h"
@@ -10,12 +11,17 @@
 #include <QApplication>
 #include <QDialog>
 #include <QFileOpenEvent>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QScopeGuard>
+#include <QScrollBar>
+#include <QSignalSpy>
+#include <QSystemTrayIcon>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtConcurrentRun>
 
 using namespace inkk;
 
@@ -38,6 +44,192 @@ private slots:
     }
 
     void init() { QSettings().clear(); }
+
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    void forwardToCurrentWindow()
+    {
+        const auto first=root.filePath("已打开 #1.md");
+        const auto second=root.filePath("two & 二.md");
+        const auto third=root.filePath("line + 3.txt");
+        TextFile one{"# First"},two{"# Second"},three{"Final file"};
+        QString error;
+        QVERIFY(writeFile(first,one,error));
+        QVERIFY(writeFile(second,two,error));
+        QVERIFY(writeFile(third,three,error));
+        FileOpenEvents receiver;
+        QVERIFY(receiver.listenForDocuments());
+        {
+            FileOpenEvents other;
+            QVERIFY(!other.listenForDocuments());
+        }
+        QVERIFY(!FileOpenEvents::forwardDocuments({}));
+        QVERIFY(!FileOpenEvents::forwardDocuments({first,root.path()}));
+        QVERIFY(!FileOpenEvents::forwardDocuments({first,root.filePath("absent.md")}));
+
+        MainWindow window;
+        QVERIFY(window.openPath(first));
+        window.show();
+        receiver.attach(window);
+        auto *editor=window.findChild<MarkdownEditor *>();
+        auto *tabs=window.findChild<QTabBar *>("notebooks");
+        QVERIFY(editor && tabs);
+        editor->insertPlainText("draft ");
+        const auto draft=editor->source();
+        QDialog modal(&window);
+        modal.setModal(true);
+        modal.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(),&modal);
+        auto send=QtConcurrent::run([=]{
+            return FileOpenEvents::forwardDocuments({first,second,third});
+        });
+        QTRY_VERIFY(send.isFinished());
+        QVERIFY(send.result());
+        QVERIFY(receiver.hasPendingFiles());
+        QCOMPARE(tabs->count(),1);
+        QCOMPARE(editor->source(),draft);
+        modal.reject();
+        QTRY_COMPARE(tabs->count(),3);
+        QCOMPARE(editor->source(),three.text);
+        window.hide();
+        auto reopen=QtConcurrent::run([first]{return FileOpenEvents::forwardDocuments({first});});
+        QTRY_VERIFY(reopen.isFinished());
+        QVERIFY(reopen.result());
+        QTRY_VERIFY(window.isVisible());
+        QCOMPARE(tabs->count(),3);
+        QCOMPARE(editor->source(),draft);
+        QVERIFY(editor->document()->isModified());
+    }
+
+    void forwardingWhileClosing()
+    {
+        const auto first=root.filePath("accepted.md");
+        const auto second=root.filePath("after-cancel.md");
+        TextFile one{"# Accepted"},two{"# After cancel"};
+        QString error;
+        QVERIFY(writeFile(first,one,error));
+        QVERIFY(writeFile(second,two,error));
+        FileOpenEvents receiver;
+        QVERIFY(receiver.listenForDocuments());
+        MainWindow window;
+        receiver.attach(window);
+        window.show();
+        auto *editor=window.findChild<MarkdownEditor *>();
+        QVERIFY(editor);
+
+        // A batch already acknowledged behind a modal must not be abandoned
+        // if Close arrives before the queued opening can run.
+        QDialog modal(&window);
+        modal.setModal(true);
+        modal.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(),&modal);
+        auto send=QtConcurrent::run([first]{return FileOpenEvents::forwardDocuments({first});});
+        QTRY_VERIFY(send.isFinished());
+        QVERIFY(send.result() && receiver.hasPendingFiles());
+        modal.reject();
+        QVERIFY(!window.close());
+        QTRY_COMPARE(editor->source(),one.text);
+
+        editor->insertPlainText("draft ");
+        const auto draft=editor->source();
+        bool checked=false;
+        QTimer::singleShot(0,&window,[&] {
+            auto *prompt=window.findChild<QDialog *>("saveChanges");
+            const auto cancel=qScopeGuard([&]{
+                if (prompt) prompt->reject();
+                else if (auto *other=QApplication::activeModalWidget()) other->close();
+            });
+            QVERIFY(prompt && prompt->isVisible());
+            auto during=QtConcurrent::run([second]{return FileOpenEvents::forwardDocuments({second});});
+            QTRY_VERIFY(during.isFinished());
+            QVERIFY(!during.result());
+            QVERIFY(!receiver.hasPendingFiles());
+            checked=true;
+        });
+        QVERIFY(!window.close());
+        QVERIFY(checked);
+        QCOMPARE(editor->source(),draft);
+        // The deferred dispatcher re-enables the receiver once the nested
+        // modal event loop has returned.
+        QTest::qWait(180);
+        auto after=QtConcurrent::run([second]{return FileOpenEvents::forwardDocuments({second});});
+        QTRY_VERIFY(after.isFinished());
+        QVERIFY(after.result());
+        QTRY_COMPARE(editor->source(),two.text);
+    }
+#endif
+
+    void restoreWindowAndProtectDialog()
+    {
+        QWidget owner;
+        Desktop desktop(&owner);
+        owner.showMaximized();
+        QTRY_VERIFY(owner.isMaximized());
+        owner.showMinimized();
+        QTRY_VERIFY(owner.isMinimized());
+        desktop.showWindow();
+        QTRY_VERIFY(owner.isVisible() && owner.isMaximized() && !owner.isMinimized());
+        auto *tray=desktop.findChild<QSystemTrayIcon *>();
+        QVERIFY(tray && tray->contextMenu());
+        auto *menu=tray->contextMenu();
+        QDialog modal(&owner);
+        modal.setModal(true);
+        modal.show();
+        QTRY_COMPARE(QApplication::activeModalWidget(),&modal);
+        QVERIFY(QMetaObject::invokeMethod(menu,"aboutToShow",Qt::DirectConnection));
+        QVERIFY(menu->actions().first()->isEnabled());
+        QVERIFY(!menu->actions().at(1)->isEnabled());
+        QVERIFY(!menu->actions().last()->isEnabled());
+        modal.reject();
+        QVERIFY(QMetaObject::invokeMethod(menu,"aboutToShow",Qt::DirectConnection));
+        QVERIFY(menu->actions().at(1)->isEnabled());
+        QVERIFY(menu->actions().last()->isEnabled());
+    }
+
+    void previewKeyboardAndFileChanges()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto longName=QString("Reading notes ").repeated(6)+".md";
+        const auto first=folder.filePath(longName);
+        TextFile note{QString("A long line of text.\n\n").repeated(180)};
+        QString error;
+        QVERIFY(writeFile(first,note,error));
+        QuickLook look(nullptr);
+        look.resize(490,350);
+        WritingStyle style;
+        style.colors=themeFor(false);
+        QVERIFY(look.openDocument(first,style));
+        QTRY_VERIFY(look.isActiveWindow());
+        auto *title=look.findChild<QLabel *>("filename");
+        auto *preview=look.findChild<MarkdownPreview *>();
+        QVERIFY(title && preview);
+        QCOMPARE(title->accessibleName(),longName);
+        QVERIFY(title->text().endsWith(".md"));
+        QVERIFY(title->text().size()<longName.size());
+        auto *scroll=preview->verticalScrollBar();
+        QTRY_VERIFY(scroll->maximum()>0);
+        QTest::keyClick(&look,Qt::Key_End);
+        QCOMPARE(scroll->value(),scroll->maximum());
+        QTest::keyClick(&look,Qt::Key_Home);
+        QCOMPARE(scroll->value(),0);
+        const auto picture=folder.filePath("photo.png");
+        QImage image(16,16,QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(picture));
+        QTest::keyClick(&look,Qt::Key_Right);
+        QCOMPARE(look.path(),picture);
+        QTRY_VERIFY(!preview->loadingFile());
+        QCOMPARE(preview->fileContent().page.pixelColor(0,0),QColor(Qt::red));
+        image.fill(Qt::blue);
+        QVERIFY(image.save(picture));
+        QVERIFY(look.openDocument(picture,style));
+        QTRY_VERIFY(!preview->loadingFile());
+        QCOMPARE(preview->fileContent().page.pixelColor(0,0),QColor(Qt::blue));
+        QSignalSpy requested(&look,&QuickLook::editRequested);
+        QTest::keyClick(&look,Qt::Key_Enter);
+        QTRY_COMPARE(requested.count(),1);
+        QCOMPARE(requested.at(0).first().toString(),picture);
+    }
 
     void openDocuments()
     {

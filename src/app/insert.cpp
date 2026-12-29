@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "markdown/markup.h"
 #include "ui/appearance.h"
 #include "editor/markdowneditor.h"
 #include "editor/linkpopup.h"
@@ -24,6 +25,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QUuid>
+#include <limits>
 
 namespace inkk {
 namespace {
@@ -36,12 +38,38 @@ QString assetName(const QString &root, const QString &extension)
     return dir.filePath("inkk-" + QUuid::createUuid().toString(QUuid::WithoutBraces).left(12) + "." + extension);
 }
 
+// body is the original text inside ](...), including the optional title.
+QString linkDestination(QString next, const QString &body, const QString &previous)
+{
+    if (!body.isEmpty() && next==previous) return body;
+    // inlineSpans decodes escaped parentheses. Walk the corresponding source
+    // units to keep the title, its quotes and the exact separating whitespace.
+    const auto destinationEnd=[&](qsizetype end) {
+        for (const auto ch:previous) {
+            if (end>=body.size()) break;
+            if ((ch=='(' || ch==')') && body.at(end)=='\\') ++end;
+            ++end;
+        }
+        return end;
+    };
+    if (body.startsWith('<')) {
+        const auto close=destinationEnd(1);
+        if (close<body.size() && body.at(close)=='>')
+            return "<"+next.replace("<","%3C").replace(">","%3E")+body.mid(close);
+    }
+    const auto end=destinationEnd(0);
+    next.replace(" ","%20");
+    const bool escaped=end>previous.size();
+    next.replace("(",escaped ? "\\(" : "%28").replace(")",escaped ? "\\)" : "%29");
+    return next+body.mid(end);
+}
+
 } // namespace
 
 void MainWindow::insertAssetPath(QString relative, QString alt)
 {
     if (view == Preview) switchView(Edit);
-    alt.replace("[","(").replace("]",")");
+    alt=escapeLinkLabel(alt);
     const auto url = QString::fromLatin1(QUrl::toPercentEncoding(relative,"/","()"));
     auto c = editor->textCursor();
     const auto prefix = c.atBlockStart() ? "" : "\n";
@@ -148,7 +176,8 @@ void MainWindow::editLink()
     if (view == Preview) switchView(Edit);
     auto c = editor->textCursor();
     auto title = c.selectedText();
-    QString target;
+    const auto revision=editor->document()->revision();
+    QString target,rawLabel,body;
     bool wiki = false;
     const auto block = c.block();
     const auto line = block.text();
@@ -158,6 +187,14 @@ void MainWindow::editLink()
             title = line.mid(span.innerStart,span.innerEnd-span.innerStart);
             target = span.target;
             wiki = span.mark == Mark::Wiki;
+            if (!wiki) {
+                rawLabel=title;
+                if (line.at(span.start)=='<') body=line.mid(span.start,span.end-span.start);
+                else {
+                    title=unescapeLinkLabel(title);
+                    body=line.mid(span.innerEnd+2,span.end-span.innerEnd-3);
+                }
+            }
             c.setPosition(block.position()+span.start);
             c.setPosition(block.position()+span.end,QTextCursor::KeepAnchor);
             break;
@@ -169,8 +206,11 @@ void MainWindow::editLink()
     form->setContentsMargins(0,0,0,0);
     form->setHorizontalSpacing(16);
     form->setVerticalSpacing(10);
-    auto *label = new QLineEdit(title);
-    auto *url = new QLineEdit(target);
+    auto *label = new QLineEdit;
+    auto *url = new QLineEdit;
+    for (auto *field:{label,url}) field->setMaxLength(std::numeric_limits<int>::max());
+    label->setText(title);
+    url->setText(target);
     label->setObjectName("linkLabel");
     url->setObjectName("linkUrl");
     url->setPlaceholderText(wiki ? tr("文档标题") : tr("https:// 或 相对路径.md"));
@@ -186,13 +226,22 @@ void MainWindow::editLink()
     popup.placeAtCursor(editor);
     if (!title.isEmpty()) {url->setFocus();url->selectAll();}
     const auto result = popup.exec();
-    if (!result) return;
-    target = url->text().trimmed();
-    title = label->text().trimmed();
-    if (title.isEmpty()) title = target;
-    if (result == Dialog::Alternate || target.isEmpty()) c.insertText(title);
-    else if (wiki) c.insertText("[["+target+(title == target ? "" : "|"+title)+"]]");
-    else c.insertText("["+title.replace("]", "\\]")+"]("+target.replace(" ","%20").replace(")","%29").replace("(","%28")+")");
+    if (!result || c.document()!=editor->document() || revision!=editor->document()->revision()) return;
+    const bool sameLabel=label->text()==title;
+    const bool sameUrl=url->text()==target;
+    if (result==QDialog::Accepted && sameLabel && sameUrl) {
+        editor->setFocus();
+        return;
+    }
+    const auto next=sameUrl ? target : url->text().trimmed();
+    if (!sameLabel) title=label->text().trimmed();
+    if (title.isEmpty()) title=next;
+    if (result == Dialog::Alternate || next.isEmpty()) c.insertText(title);
+    else if (wiki) c.insertText("[["+next+(title == next ? "" : "|"+title)+"]]");
+    else {
+        const auto text=sameLabel && !body.isEmpty() ? rawLabel : escapeLinkLabel(title);
+        c.insertText("["+text+"]("+linkDestination(next,body,target)+")");
+    }
     editor->setTextCursor(c);
     editor->setFocus();
 }

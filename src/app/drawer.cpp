@@ -44,28 +44,45 @@ void MainWindow::prepareDrawer()
         QList<Attachment> choices;
         QSet<QString> seen;
         const auto root = workspace.path();
+        const auto canonicalRoot=root.isEmpty() ? QString() : QFileInfo(root).canonicalFilePath();
+        const auto key=[](const QString &path) {
+#ifdef Q_OS_WIN
+            return path.toCaseFolded();
+#else
+            return path;
+#endif
+        };
         for (const auto &n : std::as_const(notes)) {
             auto name=n->title();
-            if (!root.isEmpty() && !n->path.isEmpty()) {
+            bool inWorkspace=false;
+            if (!canonicalRoot.isEmpty() && !n->path.isEmpty()) {
                 const auto relative=QDir(root).relativeFilePath(n->path);
-                if (QDir::isRelativePath(relative) && !relative.startsWith("../")) name=relative;
+                if (QDir::isRelativePath(relative) && !relative.startsWith("../")) {
+                    name=relative;
+                    // Match the index: a symlink or junction must not turn an
+                    // outside (or hidden) document into an automatic source.
+                    inWorkspace=key(QFileInfo(n->path).canonicalFilePath())==
+                        key(QDir(canonicalRoot).filePath(relative));
+                }
             }
-            if (n!=active && !n->previewOnly) choices.append({name,n->text(),true});
-            seen.insert(n->path);
+            // External and untitled buffers are still available for manual
+            // attachment, never as a side effect of a workspace search.
+            if (n!=active && !n->previewOnly) choices.append({name,n->text(),true,inWorkspace});
+            seen.insert(key(n->path));
         }
-        if (!root.isEmpty()) for (const QString &name : QStringList{".inkk/style.md",".markverse/style.md"}) {
+        if (!canonicalRoot.isEmpty()) for (const QString &name : QStringList{".inkk/style.md",".markverse/style.md"}) {
             const auto file = QDir(root).filePath(name);
             TextFile style;
             QString error;
-            if (!seen.contains(file) && QFileInfo(file).isFile() && QFileInfo(file).size()<128*1024 &&
-                !QFileInfo(file).isSymLink() && QFileInfo(file).canonicalFilePath().startsWith(QDir(root).canonicalPath()+"/") &&
+            if (!seen.contains(key(file)) && QFileInfo(file).isFile() && QFileInfo(file).size()<128*1024 &&
+                key(QFileInfo(file).canonicalFilePath())==key(QDir(canonicalRoot).filePath(name)) &&
                 readFile(file,style,error)) {
                 choices.prepend({name,style.text});
-                seen.insert(file);
+                seen.insert(key(file));
             }
         }
         for (const auto &f : workspace.library().files)
-            if (!seen.contains(f.path) && !f.text.isEmpty()) choices.append({f.relative,f.text});
+            if (!seen.contains(key(f.path)) && !f.text.isEmpty()) choices.append({f.relative,f.text});
         return choices;
     };
     connect(assistant,&AssistantPanel::closeRequested,this,[this]{showDrawer(nullptr);});
@@ -140,12 +157,14 @@ void MainWindow::fitDrawer()
         auto *focus=focusWidget();
         const bool restore=focus && drawer->isAncestorOf(focus);
         floatingDrawer=pop;
+        assistant->setProperty("movingDrawer",true);
         if (pop) drawer->setParent(deck);
         else {
             body->addWidget(drawer);
             body->setStretchFactor(1,0);
         }
         drawer->setVisible(visible);
+        assistant->setProperty("movingDrawer",false);
         if (restore) focus->setFocus();
     }
     if (!visible || expandedGraph) return;

@@ -108,6 +108,7 @@ class Writer
     int drawing = 0;
     int nextList = 0;
     int currentList = 0;
+    int listDepth = -1;
     QString lists = numbering();
     QHash<QString,int> bookmarks;
     QHash<int,QString> images;
@@ -120,8 +121,9 @@ class Writer
         return name;
     }
 
-    QString image(int id,int maxWidth)
+    QString image(const Run &run,int maxWidth)
     {
+        const int id=run.figure;
         const auto &asset = book.assets[id];
         const auto &fig = asset.figure;
         if (asset.type == FigureType::Math || asset.type == FigureType::InlineMath) {
@@ -157,7 +159,7 @@ class Writer
 <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%1" cy="%2"/></a:xfrm>
 <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>
 </a:graphicData></a:graphic></wp:inline></w:drawing></w:r>)xml")
-            .arg(w,h,num(++drawing),xml(asset.source.left(256)),images[id],svg);
+            .arg(w,h,num(++drawing),xml(run.text.left(256)),images[id],svg);
     }
 
     QString inlines(const QList<Run> &runs,bool strong=false,bool done=false,int maxWidth=610)
@@ -165,7 +167,7 @@ class Writer
         QString out;
         for (const auto &r : runs) {
             if (r.figure>=0 && book.assets[r.figure].figure.valid()) {
-                out += image(r.figure,maxWidth);
+                out += image(r,maxWidth);
                 continue;
             }
             QString style;
@@ -201,7 +203,19 @@ class Writer
         data += "</w:tblBorders><w:tblCellMar><w:top w:w=\"64\" w:type=\"dxa\"/><w:left w:w=\"96\" w:type=\"dxa\"/>"
                 "<w:bottom w:w=\"64\" w:type=\"dxa\"/><w:right w:w=\"96\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>"
                 "<w:tblGrid>";
-        for (int i=0;i<cols;++i) data += "<w:gridCol w:w=\""+num(9200/cols)+"\"/>";
+        // Match the reader's measured widths. Word lengths are in twips
+        // (15 per logical pixel). Round edges so the grid fills the page.
+        constexpr int available=11906-2*1320;
+        constexpr int padding=96;
+        const auto widths=tableWidths(book,part,available/15.);
+        QList<int> grid;
+        qreal edgePosition=0;
+        for (auto width:widths) {
+            const int start=qRound(edgePosition);
+            edgePosition+=width*15;
+            grid.append(qRound(edgePosition)-start);
+            data += "<w:gridCol w:w=\""+num(grid.last())+"\"/>";
+        }
         data += "</w:tblGrid>";
         for (int i=0;i<part.cells.size();++i) {
             data += "<w:tr>";
@@ -209,9 +223,9 @@ class Writer
             for (int j=0;j<cols;++j) {
                 const auto side = part.alignments[j] == Qt::AlignHCenter ? "center" :
                                   part.alignments[j] == Qt::AlignRight ? "right" : "left";
-                data += "<w:tc><w:tcPr><w:tcW w:w=\""+num(9200/cols)+"\" w:type=\"dxa\"/>"+
+                data += "<w:tc><w:tcPr><w:tcW w:w=\""+num(grid[j])+"\" w:type=\"dxa\"/>"+
                         fill(i?t.paper:t.card)+"</w:tcPr>"+
-                        paragraph(inlines(part.cells[i][j],i==0,false,590/cols),
+                        paragraph(inlines(part.cells[i][j],i==0,false,qMax(1,(grid[j]-padding*2)/15)),
                                   "<w:spacing w:before=\"0\" w:after=\"0\"/>"+val("jc",side))+"</w:tc>";
             }
             data += "</w:tr>";
@@ -244,7 +258,7 @@ class Writer
     QString section(const Section &part)
     {
         const auto &b = part.block;
-        if (!b.list() || part.spaced) currentList=0;
+        if (!b.list() || b.kind==Kind::Task || part.spaced) currentList=0;
         if (b.kind == Kind::Code || b.kind == Kind::Metadata) return code(part);
         if (b.kind == Kind::Table) return table(part);
         QString style,contents;
@@ -265,8 +279,9 @@ class Writer
         } else if (b.kind == Kind::Number || b.kind == Kind::Bullet) {
             const int type = b.kind == Kind::Number ? 2 : 1;
             const int depth = qBound(0,b.depth,8);
-            if (currentList!=type) {
+            if (currentList!=type || listDepth!=b.depth) {
                 currentList = type;
+                listDepth=b.depth;
                 lists += "<w:num w:numId=\""+num(++nextList)+"\">"+val("abstractNumId",num(type-1));
                 if (type==2)
                     lists += "<w:lvlOverride w:ilvl=\""+num(depth)+"\">"+val("startOverride",b.info.chopped(1))+"</w:lvlOverride>";

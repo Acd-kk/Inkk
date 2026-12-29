@@ -11,6 +11,17 @@
 
 namespace inkk {
 
+namespace {
+void syncFiles(QFileSystemWatcher &watcher,QSet<QString> wanted)
+{
+    QStringList stale;
+    for (const auto &path:watcher.files())
+        if (!wanted.remove(path)) stale.append(path);
+    if (!stale.isEmpty()) watcher.removePaths(stale);
+    if (!wanted.isEmpty()) watcher.addPaths(wanted.values());
+}
+}
+
 #ifdef Q_OS_WIN
 // A directory handle in a *descendant* prevents Windows from moving the
 // parent, even with FILE_SHARE_DELETE. Watch the workspace through one
@@ -49,7 +60,7 @@ public:
     }
     WorkspaceWatcher &owner;
     const QString root;
-    QHash<QString,QString> visible;
+    QHash<QString,QString> visible,indexed;
 
 private:
     bool arm()
@@ -77,10 +88,11 @@ private:
             const auto path=base.filePath(QDir::fromNativeSeparators(name));
             const bool rename=item->Action!=FILE_ACTION_MODIFIED;
             relist|=rename;
-            if (!visible.isEmpty()) {
-                const auto source=visible.constFind(path.toCaseFolded());
-                if (source!=visible.cend()) files.insert(*source);
-            }
+            // An in-place write does not change the directory listing. Keep
+            // unseen notes searchable without opening one handle per file.
+            const auto key=path.toCaseFolded();
+            if (const auto source=visible.constFind(key); source!=visible.cend()) files.insert(*source);
+            else if (const auto note=indexed.constFind(key); note!=indexed.cend()) files.insert(*note);
             for (const auto &file : std::as_const(owner.tracked)) {
                 if (!file.compare(path,Qt::CaseInsensitive) ||
                     (rename && file.startsWith(path+'/',Qt::CaseInsensitive))) files.insert(file);
@@ -110,6 +122,7 @@ WorkspaceWatcher::WorkspaceWatcher()
 {
     connect(&local,&QFileSystemWatcher::fileChanged,this,&WorkspaceWatcher::fileChanged);
     connect(&previews,&QFileSystemWatcher::fileChanged,this,&WorkspaceWatcher::fileChanged);
+    connect(&indexed,&QFileSystemWatcher::fileChanged,this,&WorkspaceWatcher::fileChanged);
     connect(&local,&QFileSystemWatcher::directoryChanged,this,&WorkspaceWatcher::directoryChanged);
 }
 
@@ -117,9 +130,7 @@ WorkspaceWatcher::~WorkspaceWatcher()=default;
 
 void WorkspaceWatcher::setPreviews(const QSet<QString> &files)
 {
-    // Directory notifications alone need not include in-place changes.
-    // Observe only the sources of the cards on screen, not every file in
-    // the index. Windows can reuse the existing recursive notification.
+    // Visible cards include images and late-loaded assets outside the index.
 #ifdef Q_OS_WIN
     if (tree && tree->active()) {
         tree->visible.clear();
@@ -128,12 +139,7 @@ void WorkspaceWatcher::setPreviews(const QSet<QString> &files)
         return;
     }
 #endif
-    auto wanted=files;
-    QStringList stale;
-    for (const auto &path:previews.files())
-        if (!wanted.remove(path)) stale.append(path);
-    if (!stale.isEmpty()) previews.removePaths(stale);
-    if (!wanted.isEmpty()) previews.addPaths(wanted.values());
+    syncFiles(previews,files);
 }
 
 void WorkspaceWatcher::addPath(const QString &file)
@@ -166,23 +172,31 @@ bool WorkspaceWatcher::watches(const QString &file) const
 void WorkspaceWatcher::setLibrary(const Library &library)
 {
 #ifdef Q_OS_WIN
-    if (tree && tree->active() && tree->root==library.root) return;
-    tree.reset();
-    if (!library.root.isEmpty()) {
-        tree=std::make_unique<Tree>(*this,library.root);
-        if (!tree->active()) tree.reset();
+    if (!tree || !tree->active() || tree->root!=library.root) {
+        tree.reset();
+        if (!library.root.isEmpty()) {
+            tree=std::make_unique<Tree>(*this,library.root);
+            if (!tree->active()) tree.reset();
+        }
+        // Migrate open files between the recursive watch and individual
+        // watches when changing roots. External documents still use Qt.
+        const auto previous=std::exchange(tracked,{});
+        for (const auto &file:previous) addPath(file);
+        if (tree) {
+            for (const auto &file:local.files())
+                if (tree->contains(file)) {
+                    local.removePath(file);
+                    tracked.insert(file);
+                }
+            if (!local.directories().isEmpty()) local.removePaths(local.directories());
+            syncFiles(indexed,{});
+        }
     }
-    // Migrate open files between the recursive watch and individual watches
-    // when changing roots. External documents still use Qt.
-    const auto previous=std::exchange(tracked,{});
-    for (const auto &file:previous) addPath(file);
     if (tree) {
-        for (const auto &file:local.files())
-            if (tree->contains(file)) {
-                local.removePath(file);
-                tracked.insert(file);
-            }
-        if (!local.directories().isEmpty()) local.removePaths(local.directories());
+        tree->indexed.clear();
+        tree->indexed.reserve(library.files.size());
+        for (const auto &entry:library.files)
+            if (!entry.nameOnly) tree->indexed.insert(entry.path.toCaseFolded(),entry.path);
         return;
     }
 #endif
@@ -197,5 +211,20 @@ void WorkspaceWatcher::setLibrary(const Library &library)
         if (!wanted.removeOne(path)) extra<<path;
     if (!extra.isEmpty()) local.removePaths(extra);
     if (!wanted.isEmpty()) local.addPaths(wanted);
+
+    // Qt's directory watches do not report in-place writes on every OS.
+    // Leave capacity for opened documents and visible previews on systems
+    // where each watch consumes a file descriptor.
+#ifdef Q_OS_LINUX
+    constexpr int limit=1024;
+#else
+    constexpr int limit=48;
+#endif
+    QSet<QString> files;
+    for (const auto &entry:library.files) {
+        if (!entry.nameOnly) files.insert(entry.path);
+        if (files.size()>=limit) break;
+    }
+    syncFiles(indexed,std::move(files));
 }
 } // namespace inkk

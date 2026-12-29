@@ -16,8 +16,9 @@
 namespace inkk {
 namespace {
 
-void draw(QPainter &p,QTextDocument &doc,const Theme &t,QRectF bounds)
+void draw(QPainter &p,QTextDocument &doc,const WritingStyle &style,QRectF bounds)
 {
+    const auto &t=style.colors;
     p.save();
     p.setClipRect(bounds);
     QAbstractTextDocumentLayout::PaintContext context;
@@ -27,12 +28,14 @@ void draw(QPainter &p,QTextDocument &doc,const Theme &t,QRectF bounds)
     context.palette.setColor(QPalette::Link,t.link);
     // QTextDocument paints the paragraph backgrounds itself. Extend the
     // left gutter for callouts in noninteractive publications.
-    for (auto b = doc.findBlock(doc.documentLayout()->hitTest(bounds.topLeft(),Qt::FuzzyHit));
-         b.isValid(); b=b.next()) {
+    const int first=bounds.top()<=0 ? 0 : doc.documentLayout()->hitTest(bounds.topLeft(),Qt::FuzzyHit);
+    for (auto b=doc.findBlock(qMax(0,first)); b.isValid(); b=b.next()) {
         const auto r = doc.documentLayout()->blockBoundingRect(b);
         if (r.top()>bounds.bottom()) break;
         const auto f = b.blockFormat();
-        if (f.boolProperty(page::horizontalRule)) {
+        if (f.hasProperty(page::taskChecked)) {
+            page::drawTaskMarker(p,b,r,style);
+        } else if (f.boolProperty(page::horizontalRule)) {
             page::drawRule(p,QRectF(0,r.top(),bounds.width(),r.height()),t.border);
         } else if (f.intProperty(QTextFormat::BlockQuoteLevel)) {
             p.fillRect(QRectF(0,r.top()-5,bounds.width(),r.height()+10),f.background());
@@ -67,7 +70,7 @@ QByteArray toPng(const Publication &book,const ExportSettings &opts,QString &err
     p.setRenderHints(QPainter::Antialiasing|QPainter::TextAntialiasing|QPainter::SmoothPixmapTransform);
     p.scale(scale,scale);
     p.translate(pad,pad);
-    draw(p,doc,book.style.colors,QRectF(0,-12,width-2*pad,height-2*pad+24));
+    draw(p,doc,book.style,QRectF(0,-12,width-2*pad,height-2*pad+24));
     p.end();
     return pngBytes(image);
 }
@@ -127,7 +130,7 @@ QByteArray toPdf(const Publication &book, const ExportSettings &opts, ExportResu
             p.fillRect(QRectF({},paper),book.style.colors.paper);
             const auto top = i*page.height();
             p.translate(pad,pad-top);
-            draw(p,doc,book.style.colors,QRectF(QPointF(0,top),page));
+            draw(p,doc,book.style,QRectF(QPointF(0,top),page));
             p.restore();
             p.save();
             p.scale(2,2);

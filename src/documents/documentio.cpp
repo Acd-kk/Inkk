@@ -2,8 +2,11 @@
 #include "linediff.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QObject>
 #include <QSaveFile>
 #include <QStringDecoder>
@@ -13,6 +16,7 @@
 #include <limits>
 #ifdef Q_OS_WIN
 #include <QThread>
+#include <io.h>
 #include <qt_windows.h>
 #elif defined(Q_OS_MACOS)
 #include <CoreFoundation/CFData.h>
@@ -23,6 +27,9 @@
 #include <cerrno>
 #include <iconv.h>
 #endif
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
 
 namespace inkk {
 namespace {
@@ -30,6 +37,29 @@ namespace {
 constexpr auto utf8Bom = "\xef\xbb\xbf";
 constexpr auto hashAlgorithm = QCryptographicHash::Sha256;
 constexpr qint64 probeSize = 8192;
+
+// An atomic replacement can preserve the path, size and timestamps while an
+// existing handle continues to read the old, unlinked file.
+bool stillNamesOpenFile(const QFile &source)
+{
+#ifdef Q_OS_WIN
+    auto identify=[](const QFile &file,BY_HANDLE_FILE_INFORMATION &info) {
+        const int fd=file.handle();
+        return fd>=0 && GetFileInformationByHandle(reinterpret_cast<HANDLE>(_get_osfhandle(fd)),&info);
+    };
+    QFile current(source.fileName());
+    BY_HANDLE_FILE_INFORMATION a{},b{};
+    return current.open(QIODevice::ReadOnly) && identify(source,a) && identify(current,b)
+        && a.dwVolumeSerialNumber==b.dwVolumeSerialNumber
+        && a.nFileIndexHigh==b.nFileIndexHigh && a.nFileIndexLow==b.nFileIndexLow;
+#elif defined(Q_OS_UNIX)
+    struct stat a{},b{};
+    return ::fstat(source.handle(),&a)==0 && ::stat(QFile::encodeName(source.fileName()).constData(),&b)==0
+        && a.st_dev==b.st_dev && a.st_ino==b.st_ino;
+#else
+    return source.size()==QFileInfo(source.fileName()).size();
+#endif
+}
 
 TextEncoding encodingOf(const QByteArray &bytes)
 {
@@ -47,11 +77,28 @@ QStringConverter::Encoding codec(TextEncoding encoding)
     }
 }
 
+bool binaryControl(unsigned int ch)
+{
+    return ch < '\t' || (ch > '\r' && ch < ' ') || ch == 0x7f;
+}
+
 bool containsBinaryControls(const QByteArray &bytes)
 {
     return std::any_of(bytes.cbegin(), bytes.cend(), [](unsigned char ch) {
-        return ch < '\t' || (ch > '\r' && ch < ' ') || ch == 0x7f;
+        return binaryControl(ch);
     });
+}
+
+bool containsBinaryControls(QStringView text)
+{
+    return std::any_of(text.cbegin(), text.cend(), [](QChar ch) {
+        return binaryControl(ch.unicode());
+    });
+}
+
+bool binarySignature(const QByteArray &bytes)
+{
+    return bytes.startsWith("%PDF-") || bytes.startsWith("GIF89a") || bytes.startsWith("GIF87a");
 }
 
 #ifdef Q_OS_WIN
@@ -161,9 +208,16 @@ bool decodeChinese(const QByteArray &bytes,bool complete,QString &text)
             if (c.script()==QChar::Script_Han) ++han;
             if (c==QChar::ReplacementCharacter || (c.unicode()>=0x80 && c.unicode()<0xa0)) return false;
         }
-        const bool commonPair=bytes.size()==2 && quint8(bytes[0])>=0xb0 && quint8(bytes[0])<=0xf7
-                            && quint8(bytes[1])>=0xa1 && quint8(bytes[1])<=0xfe;
-        if (complete && han<(commonPair ? 1 : 2)) return false;
+        if (complete && han<2) {
+            // A one-character GBK note stays readable when a newline, a
+            // Markdown marker or surrounding ASCII is added to it.
+            qsizetype i=0;
+            while (i<sample.size() && quint8(sample[i])<0x80) ++i;
+            if (han!=1 || i+1>=sample.size() || quint8(sample[i])<0xb0 || quint8(sample[i])>0xf7
+                || quint8(sample[i+1])<0xa1 || quint8(sample[i+1])>0xfe) return false;
+            for (i+=2;i<sample.size();++i)
+                if (quint8(sample[i])>=0x80) return false;
+        }
         if (sample!=toChinese(decoded)) return false;
         text=std::move(decoded);
         return true;
@@ -175,8 +229,7 @@ bool decodeText(const QByteArray &bytes, bool complete, QString &text,TextEncodi
 {
     const auto encoding = encodingOf(bytes);
     if (detected) *detected=encoding;
-    if (encoding == TextEncoding::Utf8 && (containsBinaryControls(bytes) ||
-        bytes.startsWith("%PDF-") || bytes.startsWith("GIF89a") || bytes.startsWith("GIF87a")))
+    if (encoding == TextEncoding::Utf8 && (containsBinaryControls(bytes) || binarySignature(bytes)))
         return false;
     // A prefix can end partway through a multi-byte character. At EOF incomplete
     // characters are an error, so never substitute U+FFFD on an editable read.
@@ -193,7 +246,7 @@ bool decodeText(const QByteArray &bytes, bool complete, QString &text,TextEncodi
     if (encoding == TextEncoding::Utf8) return true;
     if (!complete && !text.isEmpty() && text.back().isHighSurrogate()) text.chop(1);
     return (!complete || bytes.size() % 2 == 0) && text.isValidUtf16() &&
-           !containsBinaryControls(text.toUtf8());
+           !containsBinaryControls(text);
 }
 
 QList<LineEnding> scanBreaks(QStringView text)
@@ -238,8 +291,12 @@ QString withLineEndings(const TextFile &file, QList<LineEnding> &breaks)
             result.replace('\n',QChar::ParagraphSeparator);
         return result;
     }
-    const auto lines = file.text.split('\n');
-    const auto edits = lineDiff(file.baseline.split('\n'), lines);
+    // Keep line references into the two already-owned strings. Allocating a
+    // QString per line in both copies is expensive on large mixed-EOL files.
+    const auto lines = QStringView(file.text).split(u'\n');
+    const auto edits = file.baseline==file.text ? QList<Change>{}
+        : lineDiff(QStringView(file.baseline).split(u'\n'),lines);
+    breaks.reserve(lines.size()-1);
     int old = 0;
     auto next = [&] { breaks.append(file.breaks.value(old++, file.ending)); };
     for (const auto &edit : edits) {
@@ -257,16 +314,37 @@ QString withLineEndings(const TextFile &file, QList<LineEnding> &breaks)
         next();
     breaks.resize(lines.size() - 1);
     QString result;
+    result.reserve(file.text.size());
     for (int i = 0; i < lines.size(); ++i) {
         result.append(lines[i]);
-        if (i < breaks.size())
+        if (i < breaks.size()) {
+            // Emptying a line between a CR and an LF must not join the
+            // two logical breaks into a single CRLF on the next read.
+            if (i && lines[i].isEmpty() && breaks[i-1]==LineEnding::CR && breaks[i]==LineEnding::LF)
+                breaks[i]=LineEnding::CRLF;
             result.append(breaks[i] == LineEnding::CRLF ? "\r\n" : breaks[i] == LineEnding::CR ? "\r" :
                          breaks[i] == LineEnding::Paragraph ? "\u2029" : "\n");
+        }
     }
     return result;
 }
 
 } // namespace
+
+QString fileIdentity(const QString &path)
+{
+    if (path.isEmpty()) return {};
+    const QFileInfo info(path);
+    auto name = info.canonicalFilePath();
+    if (name.isEmpty()) name = info.absoluteFilePath();
+#ifdef Q_OS_WIN
+    name = QDir::fromNativeSeparators(name);
+    if (name.startsWith("//?/UNC/",Qt::CaseInsensitive)) name.replace(0,8,"//");
+    else if (name.startsWith("//?/")) name.remove(0, 4);
+    name = name.toCaseFolded();
+#endif
+    return QDir::cleanPath(name);
+}
 
 bool isTextFile(const QString &path)
 {
@@ -332,65 +410,134 @@ bool readFile(const QString &path, TextFile &out, QString &error)
     return true;
 }
 
-bool writeFile(const QString &path, TextFile &file, QString &error)
+QByteArray diskDigest(const QString &path, QString &error)
 {
     error.clear();
     const QFileInfo info(path);
-    if (info.exists() && !info.isFile()) {
+    if (!info.exists() && !info.isSymLink() && !info.isJunction()) return {};
+    if (!info.isFile()) {
         error=QObject::tr("请选择普通文件。");
-        return false;
+        return {};
     }
+    QFile source(path);
+    if (!source.open(QIODevice::ReadOnly)) {
+        error=QObject::tr("无法打开文件「%1」\n%2").arg(path,source.errorString());
+        return {};
+    }
+    return diskDigest(source,error);
+}
+
+QByteArray diskDigest(QFile &source, QString &error)
+{
+    error.clear();
+    const QString path=source.fileName();
+    const QFileInfo before(path);
+    const auto size=before.size();
+    const auto modified=before.lastModified();
+    const auto metadata=before.metadataChangeTime();
+    QCryptographicHash hash(hashAlgorithm);
+    if (!source.isReadable() || source.isTextModeEnabled() || !source.seek(0)
+        || !hash.addData(&source) || source.error()!=QFileDevice::NoError) {
+        error=QObject::tr("读取文件「%1」失败\n%2").arg(path,source.errorString());
+        return {};
+    }
+    const QFileInfo after(path);
+    if (!before.isFile() || !after.isFile() || size!=source.pos() || size!=after.size()
+        || modified!=after.lastModified() || metadata!=after.metadataChangeTime() || !stillNamesOpenFile(source)) {
+        error=QObject::tr("文件已在其他位置更改，请重新确认后再保存。");
+        return {};
+    }
+    return hash.result();
+}
+
+WriteResult writeIfUnchanged(const QString &path, TextFile &file, const QByteArray &expected, QString &error)
+{
+    error.clear();
+    const QFileInfo info(path);
+    if ((info.exists() || info.isSymLink() || info.isJunction()) && !info.isFile()) {
+        error=QObject::tr("请选择普通文件。");
+        return WriteResult::Failed;
+    }
+    const auto identity=fileIdentity(path);
     QList<LineEnding> breaks;
     const auto text = withLineEndings(file, breaks);
-    if (!text.isValidUtf16() || containsBinaryControls(text.toUtf8())) {
+    if (!text.isValidUtf16() || containsBinaryControls(text)) {
         error = QObject::tr("文档包含无效字符，无法安全保存。");
-        return false;
+        return WriteResult::Failed;
     }
 
     QByteArray bytes;
     if (file.encoding==TextEncoding::Gb18030) {
         bytes=toChinese(text);
-        if (fromChinese(bytes)!=text) {
+        // Verify using the same detection as a fresh open. Some GBK pairs
+        // also spell valid UTF-8 but would reopen as entirely different text.
+        QString roundTrip;
+        if (!decodeText(bytes,true,roundTrip) || roundTrip!=text) {
             error=QObject::tr("无法用原编码完整保存此文档。");
-            return false;
+            return WriteResult::EncodingError;
         }
     } else {
         QStringEncoder encoder(codec(file.encoding));
         bytes = encoder(text);
         if (file.encoding != TextEncoding::Utf8)
             bytes.prepend(file.encoding == TextEncoding::Utf16LE ? "\xff\xfe" : "\xfe\xff");
-        else if (file.bom)
+        // Preserve an intentional leading U+FEFF as content, and mark text
+        // about PDF/GIF file signatures as UTF-8 so it can be edited again.
+        else if (file.bom || bytes.startsWith(utf8Bom) || binarySignature(bytes))
             bytes.prepend(utf8Bom);
     }
 
+    // Serialize the final check and atomic replacement across Inkk windows.
+    // Keep this short-lived lock outside the project (including watched roots).
+    const auto key=QCryptographicHash::hash(identity.toUtf8(),hashAlgorithm).toHex();
+    QLockFile lock(QDir::temp().filePath("inkk-write-"+QString::fromLatin1(key)+".lock"));
+    lock.setStaleLockTime(0);
     for (int attempt=0;;++attempt) {
         QSaveFile target(path);
         const bool staged=target.open(QIODevice::WriteOnly) && target.write(bytes)==bytes.size();
+        if (staged) {
+            if (!lock.isLocked() && !lock.tryLock(100)) {
+                error=QObject::tr("暂时无法锁定文件，请稍后重试。");
+                return WriteResult::Failed;
+            }
+            const auto actual=diskDigest(path,error);
+            if (!error.isEmpty()) return WriteResult::Failed;
+            if (actual!=expected || identity!=fileIdentity(path)) {
+                error=QObject::tr("文件已在其他位置更改，请重新确认后再保存。");
+                return WriteResult::Changed;
+            }
+        }
         if (staged && target.commit()) break;
 #ifdef Q_OS_WIN
         // A reader can briefly deny replacement even on a writable file.
         // Keep using an atomic save and never retry over a changed version.
-        if (staged && attempt<3 && info.isFile() && info.isWritable() && !file.digest.isEmpty() &&
+        if (staged && attempt<3 && info.isFile() && info.isWritable() && !expected.isEmpty() &&
             (target.error()==QFileDevice::RenameError || target.error()==QFileDevice::PermissionsError)) {
             QThread::msleep(8u<<attempt);
-            if (!changedOnDisk(path,file.digest)) continue;
+            continue;
         }
 #endif
         error = QObject::tr("保存文件「%1」失败\n%2").arg(path, target.errorString());
-        return false;
+        return WriteResult::Failed;
     }
+    lock.unlock();
     file.digest = QCryptographicHash::hash(bytes, hashAlgorithm);
+    if (file.encoding==TextEncoding::Utf8) file.bom=bytes.startsWith(utf8Bom);
     keepMixedEndings(file, breaks);
-    return true;
+    return WriteResult::Saved;
+}
+
+bool writeFile(const QString &path, TextFile &file, QString &error)
+{
+    // A fresh destination may also be a copy of a recovered document.
+    const auto expected=QFileInfo::exists(path) ? file.digest : QByteArray();
+    return writeIfUnchanged(path,file,expected,error)==WriteResult::Saved;
 }
 
 bool changedOnDisk(const QString &path, const QByteArray &digest)
 {
-    if (!QFileInfo(path).isFile()) return true;
-    QFile source(path);
-    QCryptographicHash hash(hashAlgorithm);
-    return !source.open(QIODevice::ReadOnly) || !hash.addData(&source)
-        || source.error() != QFileDevice::NoError || hash.result() != digest;
+    QString error;
+    return digest.isEmpty() || diskDigest(path,error)!=digest;
 }
 
 QString lineEndingName(LineEnding ending)

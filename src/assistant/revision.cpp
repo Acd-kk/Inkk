@@ -11,15 +11,28 @@ namespace inkk {
 
 bool Revision::matches(MarkdownEditor *editor) const
 {
-    return document && document==editor->document() && start>=0 && end>=start &&
-           end<=snapshot.size() && editor->source()==snapshot;
+    const auto boundary=[&](int pos) {
+        return pos==0 || pos==snapshot.size() || !snapshot.at(pos).isLowSurrogate();
+    };
+    return document && document==editor->document() && !editor->isReadOnly() &&
+           start>=0 && end>=start && end<=snapshot.size() &&
+           boundary(start) && boundary(end) && editor->source()==snapshot;
 }
 
 void Revision::compare(const QString &draft)
 {
     proposal = draft;
     proposal.replace("\r\n","\n").replace('\r','\n');
-    changes = lineDiff(original().split('\n'),proposal.split('\n'));
+    changes = lineDiff(QStringView(snapshot).mid(start,end-start).split('\n'),QStringView(proposal).split('\n'));
+}
+
+void Revision::compareRewrite(QString draft)
+{
+    // A model commonly adds a final newline to its answer. Preserve the
+    // selected boundary so replacing a phrase does not split its paragraph.
+    while (draft.endsWith('\r') || draft.endsWith('\n')) draft.chop(1);
+    for (int i=end;i>start && snapshot.at(i-1)=='\n';--i) draft.append('\n');
+    compare(draft);
 }
 
 QString Revision::numbered() const
@@ -89,7 +102,8 @@ bool Revision::compareEdits(const QString &json)
 
 bool Revision::apply(MarkdownEditor *editor,const QList<Change> &selected) const
 {
-    if (!matches(editor) || selected.isEmpty()) return false;
+    if (!matches(editor) || selected.isEmpty() || !proposal.isValidUtf16() || proposal.contains(QChar::Null))
+        return false;
     const auto before=original();
     const auto next=proposal.split('\n');
     // Include one sentinel so inserting past the final line works without a final LF.

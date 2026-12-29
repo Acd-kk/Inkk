@@ -34,6 +34,8 @@ struct Block {
 };
 
 struct TableData {
+    static constexpr int maxColumns=100;
+    static constexpr int maxRows=1999; // Header included, excluding the separator.
     QList<QStringList> rows;
     QList<Qt::Alignment> alignment;
     QString markdown() const;
@@ -70,10 +72,14 @@ struct Span {
 };
 
 QList<Span> inlineSpans(const QString &line);
+QString escapeLinkLabel(QString text);
+QString unescapeLinkLabel(QString text);
 QString withoutMarkup(const QString &text);
 int quotePrefix(const QString &text);
 struct CellRange { int begin, end; };
 QList<CellRange> tableCellRanges(QStringView row);
+QString encodeTableCell(const QString &value);
+QString decodeTableCell(const QString &value);
 QStringList splitRow(QStringView row);
 QString calloutLabel(const QString &kind);
 QString slug(const QString &heading);

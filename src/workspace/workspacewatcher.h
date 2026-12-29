@@ -23,7 +23,7 @@ signals:
     void fileChanged(const QString &path);
     void directoryChanged();
 private:
-    QFileSystemWatcher local,previews;
+    QFileSystemWatcher local,previews,indexed;
 #ifdef Q_OS_WIN
     class Tree;
     std::unique_ptr<Tree> tree;

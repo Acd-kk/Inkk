@@ -12,10 +12,20 @@ const compat = fs.readFileSync('node_modules/beautiful-mermaid/dist/index.js','u
   .replaceAll('$/u)', '$/)')
   .replace('(?<!\\*)', '')
 fs.writeFileSync('node_modules/inkk-compatible.mjs', compat)
+// Qt 6.4's QV4 tail calls use overlapping buffers in ELK's generated worker.
+// Avoid that optimization in this one closure, leaving the library API and
+// the other modules in strict mode. Check the pinned worker when upgrading ELK.
+const elk = fs.readFileSync('node_modules/elkjs/lib/elk.bundled.js', 'utf8')
+const workerDirective = /'use strict';(?=\s*\/\/ -+\s*FAKE ELEMENTS GWT ASSUMES EXIST)/
+if (!workerDirective.test(elk)) throw new Error('Check ELK worker compatibility with Qt 6.4')
+fs.writeFileSync('node_modules/inkk-layout.cjs', elk.replace(workerDirective, ''))
 for (const kind of ['math', 'diagram']) {
   esbuild.buildSync({
     absWorkingDir: __dirname,
-    alias: {'beautiful-mermaid': './node_modules/inkk-compatible.mjs'},
+    alias: {
+      'beautiful-mermaid': './node_modules/inkk-compatible.mjs',
+      'elkjs/lib/elk.bundled.js': './node_modules/inkk-layout.cjs'
+    },
     entryPoints: [kind+'.js'], bundle: true, minify: true, format: 'iife', globalName: 'inkk',
     target: 'es2017', platform:'browser', charset: 'ascii', legalComments: 'inline',
     banner: {js: fs.readFileSync("environment.js", "utf8")},

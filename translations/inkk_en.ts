@@ -457,6 +457,18 @@ int main() {
         <source>无法预览此 PDF，请用系统应用打开。</source>
         <translation>This PDF could not be previewed. Open it in your default app.</translation>
     </message>
+    <message>
+        <source>文件已在其他位置更改，请重新确认后再保存。</source>
+        <translation>The file changed elsewhere. Review it again before saving.</translation>
+    </message>
+    <message>
+        <source>暂时无法锁定文件，请稍后重试。</source>
+        <translation>The file is busy. Try again in a moment.</translation>
+    </message>
+    <message>
+        <source>草稿超过恢复大小限制，请手动保存。</source>
+        <translation>This draft is too large for recovery. Save it manually.</translation>
+    </message>
 </context>
 <context>
     <name>Themes</name>
@@ -884,6 +896,10 @@ Original selection
     <message>
         <source>原文已变化，请重新发起改写。</source>
         <translation>Source changed. Please try again.</translation>
+    </message>
+    <message>
+        <source>发送内容或模型已变化，请重新预览后再发送。</source>
+        <translation>The message or model changed. Preview it again before sending.</translation>
     </message>
 </context>
 <context>
@@ -2701,6 +2717,82 @@ Original selection
         <source>段落样式</source>
         <translation>Paragraph styles</translation>
     </message>
+    <message>
+        <source>以 UTF-8 保存</source>
+        <translation>Save as UTF-8</translation>
+    </message>
+    <message>
+        <source>全选匹配的标签页</source>
+        <translation>Select all matching tabs</translation>
+    </message>
+    <message>
+        <source>取消多选</source>
+        <translation>Clear selection</translation>
+    </message>
+    <message>
+        <source>同名文稿，请补全路径</source>
+        <translation>Several documents share this name. Specify the path.</translation>
+    </message>
+    <message>
+        <source>文件内容已变化，请重新搜索</source>
+        <translation>The file changed. Search again.</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>Line %1</translation>
+    </message>
+    <message>
+        <source>%1 分钟</source>
+        <translation>%1 min</translation>
+    </message>
+    <message>
+        <source>全文</source>
+        <translation>Document</translation>
+    </message>
+    <message>
+        <source>复制统计</source>
+        <translation>Copy statistics</translation>
+    </message>
+    <message>
+        <source>字符（不含空白）</source>
+        <translation>Characters (no spaces)</translation>
+    </message>
+    <message>
+        <source>字符（含空白）</source>
+        <translation>Characters (with spaces)</translation>
+    </message>
+    <message>
+        <source>字词</source>
+        <translation>Words</translation>
+    </message>
+    <message>
+        <source>文稿统计</source>
+        <translation>Document statistics</translation>
+    </message>
+    <message>
+        <source>段落</source>
+        <translation>Paragraphs</translation>
+    </message>
+    <message>
+        <source>行数</source>
+        <translation>Lines</translation>
+    </message>
+    <message>
+        <source>跳转到行和列</source>
+        <translation>Go to line and column</translation>
+    </message>
+    <message>
+        <source>选区</source>
+        <translation>Selection</translation>
+    </message>
+    <message>
+        <source>预计阅读</source>
+        <translation>Reading time</translation>
+    </message>
+    <message>
+        <source>此文件不支持按行跳转</source>
+        <translation>This file does not support line navigation</translation>
+    </message>
 </context>
 <context>
     <name>inkk::MarkdownEditor</name>
@@ -2828,6 +2920,10 @@ Original selection
         <source>粘贴内容过大</source>
         <translation>Paste exceeds size limit</translation>
     </message>
+    <message>
+        <source>表格最多支持 %1 行、%2 列。</source>
+        <translation>Tables support up to %1 rows and %2 columns.</translation>
+    </message>
 </context>
 <context>
     <name>inkk::MarkdownPreview</name>
@@ -2952,6 +3048,10 @@ Original selection
         <source>请缩小范围</source>
         <translation>Narrow the search</translation>
     </message>
+    <message>
+        <source>查找中…</source>
+        <translation>Searching…</translation>
+    </message>
 </context>
 <context>
     <name>inkk::FontPicker</name>
@@ -3016,6 +3116,10 @@ Original selection
     <message>
         <source>%1 同时分配给「%2」和「%3」。</source>
         <translation>%1 is assigned to both “%2” and “%3”.</translation>
+    </message>
+    <message>
+        <source>恢复此项默认快捷键</source>
+        <translation>Restore the default shortcut</translation>
     </message>
 </context>
 <context>
@@ -3172,6 +3276,61 @@ In the mist, the lights go out one by one.</translation>
     <message>
         <source>1 个项目</source>
         <translation>1 item</translation>
+    </message>
+</context>
+<context>
+    <name>inkk::CommandPalette</name>
+    <message>
+        <source>%1 项</source>
+        <translation>%1 found</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>命令</source>
+        <translation>Commands</translation>
+    </message>
+    <message>
+        <source>快速打开</source>
+        <translation>Quick Open</translation>
+    </message>
+    <message>
+        <source>搜索中…</source>
+        <translation>Searching…</translation>
+    </message>
+    <message>
+        <source>搜索命令或快捷键</source>
+        <translation>Search commands or shortcuts</translation>
+    </message>
+    <message>
+        <source>搜索工作区正文</source>
+        <translation>Search across the workspace</translation>
+    </message>
+    <message>
+        <source>搜索文件或命令，输入 :行号 跳转</source>
+        <translation>Search files or commands, or type :line to jump</translation>
+    </message>
+    <message>
+        <source>正文</source>
+        <translation>Text</translation>
+    </message>
+    <message>
+        <source>没有匹配结果</source>
+        <translation>No matches</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>Line %1</translation>
+    </message>
+    <message>
+        <source>输入关键词，在已打开的文稿和工作区中查找</source>
+        <translation>Type to search open documents and the workspace</translation>
+    </message>
+    <message>
+        <source>清空搜索</source>
+        <translation>Clear search</translation>
     </message>
 </context>
 </TS>

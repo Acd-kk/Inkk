@@ -14,7 +14,9 @@
 #include <QDir>
 #include <QFontDatabase>
 #include <QKeySequenceEdit>
+#include <QLabel>
 #include <QLineEdit>
+#include <QListView>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
@@ -315,14 +317,14 @@ private slots:
             auto *popup=QApplication::activePopupWidget();
             QCOMPARE(popup->objectName(),"fontMenu");
             auto *filter=popup->findChild<QLineEdit *>("fontSearch");
-            auto *list=popup->findChild<QListWidget *>("fontOptions");
+            auto *list=popup->findChild<QListView *>("fontOptions");
             QVERIFY(filter && list);
             picture(popup,"font-menu");
             const auto originalHeight=popup->height();
             filter->setText("no such face 000");
-            QCOMPARE(list->count(),1);
+            QCOMPARE(list->model()->rowCount(),1);
             QVERIFY(popup->height()<originalHeight);
-            QVERIFY(!list->item(0)->flags().testFlag(Qt::ItemIsEnabled));
+            QVERIFY(!list->model()->index(0,0).flags().testFlag(Qt::ItemIsEnabled));
             QTest::keyClick(filter,Qt::Key_Return);
             QVERIFY(popup->isVisible());
             QTest::keyClick(filter,Qt::Key_Escape);
@@ -346,23 +348,63 @@ private slots:
             font->showPopup();
             popup=QApplication::activePopupWidget();
             QVERIFY(popup);
-            list=popup->findChild<QListWidget *>("fontOptions");
-            QCOMPARE(list->currentItem()->text(),name);
+            list=popup->findChild<QListView *>("fontOptions");
+            QCOMPARE(list->currentIndex().data().toString(),name);
             filter=popup->findChild<QLineEdit *>("fontSearch");
             QTest::keyClick(filter,Qt::Key_Down);
-            QCOMPARE(list->currentRow(),(font->currentIndex()+1)%list->count());
+            QCOMPARE(list->currentIndex().row(),(font->currentIndex()+1)%list->model()->rowCount());
             list->scrollToTop();
             QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,
-                              list->visualItemRect(list->item(0)).center());
+                              list->visualRect(list->model()->index(0,0)).center());
             QTRY_VERIFY(!QApplication::activePopupWidget());
             QCOMPARE(font->currentIndex(),0);
             code->showPopup();
             popup=QApplication::activePopupWidget();
             QVERIFY(popup);
-            popup->findChild<QListWidget *>("fontOptions")->scrollToTop();
+            popup->findChild<QListView *>("fontOptions")->scrollToTop();
             picture(popup,"code-font-menu");
             code->hidePopup();
             QTRY_VERIFY(!QApplication::activePopupWidget());
+        });
+    }
+
+    void fontKeyboardNavigation()
+    {
+        open(2,[&](Dialog *box) {
+            auto *font=box->findChild<QComboBox *>("font.bodyFont");
+            for (int i=0;i<18;++i) {
+                const auto name="Inkk Mock-"+QString::number(i);
+                font->addItem(name,name);
+            }
+            font->addItem("Inkk Mock","Inkk Mock");
+            QSignalSpy activated(font,&QComboBox::activated);
+            font->showPopup();
+            QTRY_VERIFY(QApplication::activePopupWidget());
+            auto *popup=QApplication::activePopupWidget();
+            auto *filter=popup->findChild<QLineEdit *>("fontSearch");
+            auto *list=popup->findChild<QListView *>("fontOptions");
+            QVERIFY(filter && list);
+            filter->setText("inkk_mock");
+            QCOMPARE(list->model()->rowCount(),19);
+            QCOMPARE(list->currentIndex().data().toString(),"Inkk Mock");
+            QTest::keyClick(filter,Qt::Key_PageUp);
+            QVERIFY(list->currentIndex().row()<18);
+            QTest::keyClick(filter,Qt::Key_PageDown);
+            QCOMPARE(list->currentIndex().row(),18);
+            filter->setText("INKKMOCK1");
+            QCOMPARE(list->currentIndex().data().toString(),"Inkk Mock-1");
+            QTest::keyClick(filter,Qt::Key_Return);
+            QTRY_VERIFY(!QApplication::activePopupWidget());
+            QCOMPARE(font->currentData().toString(),"Inkk Mock-1");
+            QCOMPARE(activated.count(),1);
+            font->showPopup();
+            QTRY_VERIFY(QApplication::activePopupWidget());
+            filter=QApplication::activePopupWidget()->findChild<QLineEdit *>("fontSearch");
+            filter->setText("inkk mock-17");
+            QTest::keyClick(filter,Qt::Key_Escape);
+            QVERIFY(!QApplication::activePopupWidget());
+            QCOMPARE(activated.count(),1);
+            QCOMPARE(font->currentData().toString(),"Inkk Mock-1");
         });
     }
 
@@ -810,6 +852,86 @@ private slots:
             box->findChild<QPushButton *>("dialogCancel")->click();
         });
         QCOMPARE(action->shortcut(),QKeySequence("Ctrl+Alt+F6"));
+    }
+
+    void shortcutFilterAndRestore()
+    {
+        const auto original=window->findChild<QAction *>("action.new")->shortcut();
+        open(3,[&](Dialog *box) {
+            auto *table=box->findChild<QTableWidget *>("shortcutTable");
+            auto *filter=box->findChild<QLineEdit *>("keyFilter");
+            auto *first=box->findChild<QKeySequenceEdit *>("key.new");
+            auto *second=box->findChild<QKeySequenceEdit *>("key.newWindow");
+            auto *restore=box->findChild<QToolButton *>("resetKey.new");
+            auto *all=box->findChild<QPushButton *>("resetShortcuts");
+            auto *message=box->findChild<QLabel *>("dialogError");
+            QVERIFY(table && filter && first && second && restore && all && message);
+            QVERIFY(!all->isEnabled() && !restore->isVisible());
+            filter->setFocus();
+            filter->setText("No command matches this input 123");
+            QTest::keyClick(filter,Qt::Key_Return);
+            QVERIFY(box->isVisible() && filter->hasFocus());
+            QTest::keyClick(filter,Qt::Key_Escape);
+            QVERIFY(box->isVisible() && filter->text().isEmpty());
+            filter->setText("Ctrl + Shift + N");
+            QTest::keyClick(filter,Qt::Key_Down);
+            QCOMPARE(table->currentRow(),1);
+            QTest::keyClick(filter,Qt::Key_Return);
+            QVERIFY(second->hasFocus());
+            QTest::keyClick(second,Qt::Key_Escape);
+            QVERIFY(!second->hasFocus() && filter->hasFocus());
+            filter->clear();
+
+            second->setKeySequence(QKeySequence("Ctrl+Alt+F6"));
+            first->setKeySequence(second->keySequence());
+            QVERIFY(message->isVisible() && !message->text().isEmpty());
+            QVERIFY(all->isEnabled() && restore->isVisible());
+            box->findChild<QPushButton *>("dialogPrimary")->click();
+            QVERIFY(box->isVisible());
+            QVERIFY(!table->isRowHidden(0) && !table->isRowHidden(1));
+            QCOMPARE(filter->text(),first->keySequence().toString(QKeySequence::NativeText));
+            QTest::mouseClick(restore,Qt::LeftButton);
+            QCOMPARE(first->keySequence(),original);
+            QVERIFY(!restore->isVisible() && !message->isVisible());
+            QCOMPARE(second->keySequence(),QKeySequence("Ctrl+Alt+F6"));
+            QTRY_VERIFY(table->isRowHidden(0));
+            QVERIFY(!table->isRowHidden(1));
+            QCOMPARE(table->currentRow(),1);
+            all->click();
+            QCOMPARE(second->keySequence(),QKeySequence("Ctrl+Shift+N"));
+            QVERIFY(!all->isEnabled());
+            QVERIFY(!box->findChild<QToolButton *>("resetKey.newWindow")->isVisible());
+        });
+        QCOMPARE(window->findChild<QAction *>("action.new")->shortcut(),original);
+    }
+
+    void shortcutFilterTracksRecordAndClear()
+    {
+        open(3,[&](Dialog *box) {
+            auto *table=box->findChild<QTableWidget *>("shortcutTable");
+            auto *filter=box->findChild<QLineEdit *>("keyFilter");
+            auto *record=box->findChild<QKeySequenceEdit *>("key.newWindow");
+            QVERIFY(table && filter && record);
+            filter->setFocus();
+            filter->setText(record->keySequence().toString());
+            QTest::keyClick(filter,Qt::Key_Return);
+            QVERIFY(record->hasFocus());
+            QTest::keyClick(record,Qt::Key_F6,Qt::ControlModifier|Qt::AltModifier);
+            QCOMPARE(record->keySequence(),QKeySequence("Ctrl+Alt+F6"));
+            QTRY_VERIFY(table->isRowHidden(1));
+            QVERIFY(filter->hasFocus());
+            QTest::keyClick(filter,Qt::Key_Return);
+            QVERIFY(filter->hasFocus() && !record->hasFocus());
+
+            filter->setText(record->keySequence().toString());
+            QVERIFY(!table->isRowHidden(1));
+            QTest::keyClick(filter,Qt::Key_Return);
+            QVERIFY(record->hasFocus());
+            QTest::keyClick(record,Qt::Key_Backspace);
+            QTRY_VERIFY(table->isRowHidden(1));
+            QVERIFY(record->keySequence().isEmpty());
+            QVERIFY(filter->hasFocus());
+        });
     }
 
     void darkExportControls()

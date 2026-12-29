@@ -214,17 +214,17 @@ void MarkdownEditor::pasteGrid(QString text,bool clear)
     const auto &book=manuscript();
     if (!gridSelected || gridLine<0 || gridLine>=book.lines.size() || (!clear && text.isEmpty())) return;
     const auto b=book.at(gridLine);
+    if (b.kind!=Kind::Table) return;
     const auto area=selectionRect(gridStart,gridEnd);
     QList<QStringList> cells;
     if (clear) cells=QList<QStringList>(area.height(),QStringList(area.width(),QString()));
     else {
-        text.replace("\r\n","\n").replace('\r','\n');
-        if (text.endsWith('\n')) text.chop(1);
-        if (text.size()>4000000 || text.count('\n')>=5000 || text.count('\t')>=100000) {
+        const int width=tableCellRanges(book.lines[b.first+1]).size();
+        cells=tablePasteRows(std::move(text),area.topLeft(),{width,b.count()-1});
+        if (cells.isEmpty()) {
             QToolTip::showText(QCursor::pos(),tr("粘贴内容过大"),this);
             return;
         }
-        for (const auto &row : text.split('\n')) cells.append(row.split('\t'));
     }
     const auto value=pasteCells(book,b,area.topLeft(),cells);
     if (value!=book.raw(b)) replaceRange(book.start(b),book.end(b),value,book.start(b));

@@ -340,15 +340,24 @@ private slots:
         QCOMPARE(contents(original),QByteArray("# heading"));
     }
 
+    void replacingAnExistingFileRequiresExplicitConsent_data()
+    {
+        QTest::addColumn<bool>("large");
+        QTest::newRow("small")<<false;
+        QTest::newRow("large")<<true;
+    }
+
     void replacingAnExistingFileRequiresExplicitConsent()
     {
+        QFETCH(bool,large);
+        const auto previous=large ? QByteArray(8*1024*1024,'x') : QByteArray("earlier file");
         const auto original=sandbox.filePath("source.md");
         modified(original);
         for (int step=0;step<4;++step) {
             const bool exporting=step==0, replace=step==3;
             const QString name=exporting ? "existing.pdf" : "existing.md";
             const auto target=sandbox.filePath(name);
-            put(target,"earlier file");
+            put(target,previous);
             bool picked=false,confirmed=false;
             auto pick=[&] {
                 auto *picker=qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
@@ -371,7 +380,7 @@ private slots:
                     auto *text=warning->findChild<QTextEdit *>("dialogText");
                     QVERIFY(text && text->toPlainText().contains(name));
                     QVERIFY(button(warning,"Cancel")->isDefault());
-                    QCOMPARE(contents(target),"earlier file");
+                    QCOMPARE(contents(target),previous);
                     confirmed=true;
                     if (replace) button(warning,"Danger")->click();
                     else QTest::keyClick(warning,Qt::Key_Return);
@@ -390,7 +399,7 @@ private slots:
                 run("saveAs");
             }
             QVERIFY(picked && confirmed);
-            QCOMPARE(contents(target),replace ? "disk changed" : "earlier file");
+            QCOMPARE(contents(target),replace ? QByteArray("disk changed") : previous);
             QCOMPARE(contents(original),"disk");
             QCOMPARE(editor->document()->isModified(),!replace);
         }

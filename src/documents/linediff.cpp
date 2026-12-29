@@ -5,12 +5,12 @@
 
 namespace inkk {
 namespace {
-using Lines = QStringList;
-
 // Patience anchors keep large edits cheap and align unchanged paragraphs.
 // Small, repetitive gaps use an exact LCS with an explicit memory bound.
+template<typename Lines>
 class Differ
 {
+    using Line=typename Lines::value_type;
     const Lines &a, &b;
     QList<Change> changes;
 
@@ -44,9 +44,9 @@ class Differ
         append(x + startI, m - startI, y + startJ, n - startJ);
     }
 
-    static QHash<QString, int> uniqueIndices(const Lines &lines, int first, int count)
+    static QHash<Line, int> uniqueIndices(const Lines &lines, int first, int count)
     {
-        QHash<QString, int> map;
+        QHash<Line, int> map;
         for (int i = first; i < first + count; ++i)
             map.insert(lines[i], map.contains(lines[i]) ? -1 : i);
         return map;
@@ -106,6 +106,11 @@ public:
 } // namespace
 
 QList<Change> lineDiff(const QStringList &before, const QStringList &after)
+{
+    return Differ(before, after).run();
+}
+
+QList<Change> lineDiff(const QList<QStringView> &before, const QList<QStringView> &after)
 {
     return Differ(before, after).run();
 }

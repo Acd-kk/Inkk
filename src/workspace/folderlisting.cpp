@@ -2,8 +2,10 @@
 #include "documents/session.h"
 #include "render/typeset.h"
 
+#include <QCollator>
 #include <QDateTime>
 #include <QDir>
+#include <QUrl>
 #include <algorithm>
 
 namespace inkk {
@@ -12,10 +14,20 @@ namespace {
 bool imageFile(const QString &name)
 {
     static const QSet<QString> formats{"jpg","jpeg","png","gif","webp","bmp"};
-    return formats.contains(name.section('.',-1).toLower());
+    const auto dot=name.lastIndexOf('.');
+    return dot>=0 && formats.contains(name.mid(dot+1).toLower());
 }
 
-void summarize(const Entry &entry,FolderItem &item,const QSet<QString> &images)
+QString imageKey(const QString &path)
+{
+#ifdef Q_OS_WIN
+    return path.toCaseFolded();
+#else
+    return path;
+#endif
+}
+
+void summarize(const Entry &entry,FolderItem &item,const QString &root,const QHash<QString,QString> &images)
 {
     if (entry.text.isEmpty()) return;
     const auto start=entry.text.left(1536);
@@ -30,9 +42,15 @@ void summarize(const Entry &entry,FolderItem &item,const QSet<QString> &images)
     // Match inline/standalone local pictures against the workspace listing.
     // Do not fetch external links or reveal hidden and deferred assets.
     const auto picture=[&](const QString &target) {
-        if (!item.thumbnail.isEmpty() || images.isEmpty() || !imageFile(target)) return;
-        const auto path=localAssetPath(QFileInfo(entry.path).absolutePath(),target);
-        if (images.contains(path)) item.thumbnail=path;
+        if (!item.thumbnail.isEmpty() || images.isEmpty()) return;
+        const QUrl link(target);
+        if (!link.isValid() || !link.authority().isEmpty() || !imageFile(link.path())) return;
+        // For a workspace cover, the root is the boundary. Resolve ../assets
+        // relative to the note, then enforce the canonical root and index.
+        const auto path=link.isRelative() && !link.path().startsWith('/')
+            ? localAssetPath(root,QUrl::fromLocalFile(entry.path).resolved(link).toString(QUrl::FullyEncoded))
+            : localAssetPath(QFileInfo(entry.path).absolutePath(),target);
+        if (!path.isEmpty()) item.thumbnail=images.value(imageKey(path));
     };
     for (const auto &b:book.blocks) {
         if (b.kind==Kind::Image) picture(b.info);
@@ -75,16 +93,21 @@ bool prefer(const Entry &entry,const Entry *old,const QSet<QString> &pins)
     if (isMarkdown(entry.path)!=isMarkdown(old->path)) return isMarkdown(entry.path);
     return entry.stamp.modified>old->stamp.modified;
 }
+QFileInfoList readEntries(const QString &path,bool hidden,QDir::SortFlags sorting)
+{
+    const auto flags=QDir::Dirs|QDir::Files|QDir::NoDotAndDotDot|QDir::NoSymLinks|
+                     (hidden ? QDir::Hidden : QDir::Filters{});
+    auto entries=QDir(path).entryInfoList(flags,sorting);
+    entries.removeIf([hidden](const QFileInfo &f){
+        return f.isSymLink() || f.isJunction() || (!hidden && f.fileName().startsWith('.'));
+    });
+    return entries;
+}
 } // namespace
 
 QFileInfoList folderEntries(const QString &path,bool hidden,const QSet<QString> &pins)
 {
-    const auto flags=QDir::Dirs|QDir::Files|QDir::NoDotAndDotDot|QDir::NoSymLinks|
-                     (hidden ? QDir::Hidden : QDir::Filters{});
-    auto entries=QDir(path).entryInfoList(flags,QDir::DirsFirst|QDir::Name|QDir::IgnoreCase);
-    entries.removeIf([hidden](const QFileInfo &f){
-        return f.isSymLink() || f.isJunction() || (!hidden && f.fileName().startsWith('.'));
-    });
+    auto entries=readEntries(path,hidden,QDir::DirsFirst|QDir::Name|QDir::IgnoreCase);
     if (!pins.isEmpty())
         std::stable_partition(entries.begin(),entries.end(),[&](const QFileInfo &f) {
             return pins.contains(f.absoluteFilePath());
@@ -97,7 +120,7 @@ FolderListing listFolder(const Library &library,const QString &path,bool hidden,
     FolderListing out{path};
     if (!readableFolder(library.root,path,hidden)) return out;
     out.readable=true;
-    const auto entries=folderEntries(path,hidden,pins);
+    const auto entries=readEntries(path,hidden,QDir::Unsorted);
     const QDir root(library.root);
     const auto here=root.relativeFilePath(path);
     const auto prefix=here=="." ? QString{} : here+'/';
@@ -108,17 +131,23 @@ FolderListing listFolder(const Library &library,const QString &path,bool hidden,
     };
 
     QHash<QString,int> counts;
-    QSet<QString> images;
+    const QDir canonicalRoot(root.canonicalPath());
+    QHash<QString,QString> images;
     QHash<QString,QString> pictures;
     for (const auto &relative:library.paths) {
-        if (!relative.startsWith(prefix) || !imageFile(relative)) continue;
+        // A note may refer to ../assets/image.png. Resolve against the whole
+        // indexed workspace, still excluding hidden and deferred paths.
+        if (!imageFile(relative)) continue;
         const auto image=root.filePath(relative);
-        images.insert(image);
+        // The workspace itself can have been opened through a link. Compare
+        // with resolved asset paths but keep the user's path in the listing.
+        images.insert(imageKey(canonicalRoot.filePath(relative)),image);
         const auto child=childOf(relative);
         if (!child.isEmpty() && !pictures.contains(child)) pictures.insert(child,image);
     }
     for (const auto &folder:library.folders)
-        if (folder.startsWith(prefix) && !library.deferredFolders.contains(folder)) counts.insert(folder,0);
+        if (folder.startsWith(prefix) && folder.indexOf('/',prefix.size())<0 &&
+            !library.deferredFolders.contains(folder)) counts.insert(folder,0);
     for (const auto *list:{&library.folders,&library.paths})
         for (const auto &relative:*list)
             if (const auto key=childOf(relative); !key.isEmpty() && counts.contains(key)) ++counts[key];
@@ -148,13 +177,24 @@ FolderListing listFolder(const Library &library,const QString &path,bool hidden,
         if (const auto *cover=covers.value(key)) {
             item.source=cover->path;
             item.title=cover->title;
-            summarize(*cover,item,images);
+            summarize(*cover,item,library.root,images);
             if (item.folder) item.modified=qMax(item.modified,cover->stamp.modified);
         }
         if (item.folder && item.title.isEmpty()) item.thumbnail=pictures.value(key);
         if (!item.folder && imageFile(item.name)) item.thumbnail=item.path;
         out.items.append(std::move(item));
     }
+    // Locale-aware numeric collation belongs on the listing worker. The UI
+    // can filter in this order or stably reorder equal groups by timestamp.
+    QCollator collator;
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
+    std::sort(out.items.begin(),out.items.end(),[&](const auto &a,const auto &b) {
+        if (a.pinned!=b.pinned) return a.pinned;
+        if (a.folder!=b.folder) return a.folder;
+        const int comparison=collator.compare(a.name,b.name);
+        return comparison ? comparison<0 : a.name<b.name;
+    });
     return out;
 }
 

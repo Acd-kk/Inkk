@@ -4,6 +4,7 @@
 #include "ui/shortcuts.h"
 #include "integrations/desktop.h"
 #include "editor/markdowneditor.h"
+#include "editor/paperlayout.h"
 #include "editor/linkpopup.h"
 #include "preview/markdownpreview.h"
 #include "ui/searchbar.h"
@@ -13,11 +14,13 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QImageReader>
 #include <QLabel>
 #include <QListWidget>
@@ -31,9 +34,61 @@
 #include <QUrl>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
+#include <optional>
 
 namespace inkk {
 namespace {
+// A Save As target may be a very large unrelated file. Asking whether to
+// replace it must not scan its contents, nor should cancelling read it at all.
+struct LargeTarget {
+    QString path,identity;
+    qint64 size;
+    QDateTime modified,changed,created;
+    bool operator==(const LargeTarget &) const = default;
+
+    static LargeTarget capture(const QFileInfo &file)
+    {
+        return {file.filePath(),fileIdentity(file.filePath()),file.size(),file.lastModified(),
+                file.metadataChangeTime(),file.birthTime()};
+    }
+
+    WriteResult write(QWidget *parent,TextFile &file,QByteArray &expected,QString &error) const
+    {
+        struct Result {
+            TextFile file;
+            QByteArray digest;
+            QString error;
+            WriteResult status=WriteResult::Failed;
+        };
+        Dialog progress(parent,QCoreApplication::translate("inkk::MainWindow","保存文档"),Dialog::Busy);
+        progress.addText(QDir::toNativeSeparators(path));
+        progress.addProgress();
+        progress.adjustToContent();
+        QFutureWatcher<Result> task;
+        QObject::connect(&task,&QFutureWatcher<Result>::finished,&progress,&QDialog::accept);
+        task.setFuture(QtConcurrent::run([target=*this,result=Result{file,expected}]() mutable {
+            const auto unchanged=[&]{return target==capture(QFileInfo(target.path));};
+            if (unchanged() && result.digest.isEmpty())
+                result.digest=diskDigest(target.path,result.error);
+            if (!result.error.isEmpty()) return result;
+            if (result.digest.isEmpty() || !unchanged()) {
+                result.status=WriteResult::Changed;
+                result.error=QObject::tr("文件已在其他位置更改，请重新确认后再保存。");
+                return result;
+            }
+            result.status=writeIfUnchanged(target.path,result.file,result.digest,result.error);
+            return result;
+        }));
+        if (!task.isFinished()) progress.exec();
+        auto result=task.result();
+        file=std::move(result.file);
+        expected=std::move(result.digest);
+        error=std::move(result.error);
+        return result.status;
+    }
+};
+
 QStringList localUrls(const QMimeData *data, bool allowImages)
 {
     QStringList paths;
@@ -169,6 +224,9 @@ void MainWindow::addNote(Note note, bool recovered, bool temporary)
     if (!notes.isEmpty()) started = true;
     note.draftId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     note.doc = new QTextDocument(this);
+    // Don't typeset a new file with the previous tab's width, font or mode.
+    // switchView enables the layout once its splitter and editor are ready.
+    note.doc->setLayoutEnabled(false);
     note.doc->setDocumentMargin(0);
     note.doc->setPlainText(note.file.text);
     note.doc->setModified(recovered);
@@ -183,12 +241,13 @@ void MainWindow::addNote(Note note, bool recovered, bool temporary)
     }
     notes.append(added);
     tabStrip->addDocument(added->draftId,added->title(),tr("关闭标签页"));
-    connect(added->doc, &QTextDocument::modificationChanged, this, [this] {
-        if (loading) return;
+    connect(added->doc, &QTextDocument::modificationChanged, this, [this, owner=std::weak_ptr<Note>(added)] {
+        const auto note=owner.lock();
+        if (loading || !note) return;
         updateTitle();
-        if (active && !active->dirty()) {
-            journal.forget(active->draftId);
-            active->lastDraftRevision = -1;
+        if (!note->dirty()) {
+            journal.forget(note->draftId);
+            note->lastDraftRevision = -1;
         }
     });
     if (!added->path.isEmpty()) watcher.addPath(added->path);
@@ -211,7 +270,16 @@ void MainWindow::storePosition()
     const auto c = editor->textCursor();
     active->cursor = c.position();
     active->anchor = c.anchor();
-    active->scroll = editor->verticalScrollBar()->value();
+    auto *bar=editor->verticalScrollBar();
+    active->scroll=bar->value();
+    active->atBottom=active->scroll>0 && active->scroll==bar->maximum();
+    active->scrollLine=-1;
+    if (active->scroll>0 && !active->atBottom && view!=Preview) {
+        const auto *paper=static_cast<PaperLayout *>(editor->document()->documentLayout());
+        active->scrollLine=paper->lineAt(active->scroll);
+        const auto rect=paper->rectFor(active->scrollLine);
+        active->scrollWithin=(active->scroll-rect.top())/qMax(1.,rect.height());
+    }
     active->horizontalScroll = editor->horizontalScrollBar()->value();
     if (view==Preview || view==Split) {
         if (active->previewOnly && preview->filePath()==active->path)
@@ -260,14 +328,23 @@ void MainWindow::switchTab(int index)
         tabs->setCurrentIndex(index);
     }
     editor->setReadOnly(active->previewOnly);
-    editor->attach(active->doc,active->markdown() || active->editMode==Edit ? QString() : textLanguage(active->title()));
+    const bool live=active->editMode==Edit;
+    editor->attach(active->doc,active->markdown() || live ? QString() : textLanguage(active->title()),
+                   active->directory(),live);
     QTextCursor c(active->doc);
     c.setPosition(qBound(0, active->anchor, active->doc->characterCount() - 1));
     c.setPosition(qBound(0, active->cursor, active->doc->characterCount() - 1), QTextCursor::KeepAnchor);
     editor->setTextCursor(c);
     editor->setExtraSelections({});
     switchView(View(active->mode));
-    editor->verticalScrollBar()->setValue(active->scroll);
+    auto *bar=editor->verticalScrollBar();
+    int top=active->atBottom ? bar->maximum() : active->scroll;
+    if (active->scrollLine>=0) {
+        const auto *paper=static_cast<PaperLayout *>(active->doc->documentLayout());
+        const auto rect=paper->rectFor(active->scrollLine);
+        if (rect.height()>0) top=qRound(rect.top()+active->scrollWithin*rect.height());
+    }
+    bar->setValue(top);
     editor->horizontalScrollBar()->setValue(active->horizontalScroll);
     // The preview widget is shared. Neither a selection nor a copy command
     // from one note should leak onto the same character range of another.
@@ -414,6 +491,15 @@ bool MainWindow::save(bool saveAs, bool automatic)
     auto target = n->path;
     if (automatic && (target.isEmpty() || !n->dirty() || n->conflict || n->automaticSaveFailed))
         return false;
+    auto next=n->file;
+    auto markConflict=[&] {
+        n->conflict=true;
+        if (n==active) {
+            noticeHidden=false;
+            updateNotice();
+            updateTitle();
+        }
+    };
     for (;;) {
         const bool picking=saveAs || target.isEmpty();
         if (picking) {
@@ -455,39 +541,69 @@ bool MainWindow::save(bool saveAs, bool automatic)
                 if (selected == markdown) target += ".md";
                 else if (selected == plain) target += ".txt";
             }
-            for (const auto &other : notes) {
-                if (other != n && fileIdentity(target) == fileIdentity(other->path)) {
+            const auto key=fileIdentity(target);
+            for (const auto &other : std::as_const(notes)) {
+                if (other != n && key == fileIdentity(other->path)) {
                     Dialog::message(this, tr("无法保存"), tr("这个文件已在另一个标签页中打开。"));
                     return false;
                 }
             }
         }
-        if (fileIdentity(target)!=fileIdentity(n->path) || !changedOnDisk(target,n->file.digest)) {
-            if (picking && !confirmReplacement(target)) return false;
-            break;
+
+        // Consent applies only to the version visible before a prompt. On
+        // an ordinary save, use the original digest and inspect the file just
+        // once, immediately before commit (also for autosave and tab changes).
+        const bool original=!picking || fileIdentity(target)==fileIdentity(n->path);
+        const bool inspect=picking || n->conflict;
+        std::optional<LargeTarget> large;
+        if (picking && !original) {
+            const QFileInfo info(target);
+            if (info.isFile() && info.size()>=8*1024*1024) large=LargeTarget::capture(info);
         }
-        n->conflict = true;
-        noticeHidden = false;
-        updateNotice();
-        if (automatic) return false;
-        Dialog conflict(this,tr("覆盖磁盘上的文件？"),Dialog::Prompt);
-        conflict.setObjectName("confirmDialog");
-        conflict.addText(tr("「%1」已被修改或移走。选择「另存为」可保留两个版本。").arg(n->title()));
-        auto *copy=conflict.addButton(Dialog::Extra,tr("另存为…"));
-        conflict.addButton(Dialog::Cancel);
-        auto *overwrite=conflict.addButton(Dialog::Danger,tr("覆盖"));
-        connect(copy,&QPushButton::clicked,&conflict,[&conflict]{ conflict.done(Dialog::Alternate); });
-        connect(overwrite,&QPushButton::clicked,&conflict,&QDialog::accept);
-        const int choice=conflict.exec();
-        if (choice==QDialog::Accepted) break;
-        if (choice!=Dialog::Alternate) return false;
-        saveAs=true;
-    }
-    auto next = n->file;
-    next.text = n->text();
-    QString error;
-    if (!writeFile(target, next, error)) {
-        n->automaticSaveFailed = true;
+        QString error;
+        auto expected=large ? QByteArray{} : inspect ? diskDigest(target,error) : n->file.digest;
+        if (!error.isEmpty()) {
+            Dialog::message(this,tr("保存失败"),error);
+            return false;
+        }
+        if (original && expected!=n->file.digest) {
+            markConflict();
+            if (automatic) return false;
+            Dialog conflict(this,tr("覆盖磁盘上的文件？"),Dialog::Prompt);
+            conflict.setObjectName("confirmDialog");
+            conflict.addText(tr("「%1」已被修改或移走。选择「另存为」可保留两个版本。").arg(n->title()));
+            auto *copy=conflict.addButton(Dialog::Extra,tr("另存为…"));
+            conflict.addButton(Dialog::Cancel);
+            auto *overwrite=conflict.addButton(Dialog::Danger,tr("覆盖"));
+            connect(copy,&QPushButton::clicked,&conflict,[&conflict]{ conflict.done(Dialog::Alternate); });
+            connect(overwrite,&QPushButton::clicked,&conflict,&QDialog::accept);
+            const int choice=conflict.exec();
+            if (choice==Dialog::Alternate) {
+                saveAs=true;
+                continue;
+            }
+            if (choice!=QDialog::Accepted) return false;
+        } else if (picking && !confirmReplacement(target)) return false;
+
+        next.text=n->text();
+        auto write=[&] {
+            return large ? large->write(this,next,expected,error) : writeIfUnchanged(target,next,expected,error);
+        };
+        auto result=write();
+        if (result==WriteResult::EncodingError && !automatic) {
+            if (!Dialog::confirm(this,tr("保存文档"),error,tr("以 UTF-8 保存"))) return false;
+            next.encoding=TextEncoding::Utf8;
+            next.bom=false;
+            result=write();
+        }
+        if (result==WriteResult::Saved) break;
+        if (result==WriteResult::Changed && original) {
+            markConflict();
+            if (automatic) return false;
+            if (!inspect) continue; // first conflict, offer Save As or explicit overwrite
+        } else {
+            n->automaticSaveFailed=true;
+        }
         if (automatic) notify(tr("自动保存失败，请手动保存"));
         else Dialog::message(this, tr("保存失败"), error);
         return false;
@@ -553,6 +669,8 @@ void MainWindow::checkDisk()
         noticeHidden = false;
         updateNotice();
         updateTitle();
+        if (!changed && active->dirty() && !active->automaticSaveFailed && settings.value("autosave").toBool())
+            saveTimer.start();
     }
     if (QFileInfo::exists(active->path) && !watcher.watches(active->path))
         watcher.addPath(active->path);
@@ -644,7 +762,11 @@ void MainWindow::recoverDrafts()
             n.path.clear(); // A restored draft must never overwrite a file via autosave.
             n.mode = n.editMode = n.markdown() ? Edit : Source;
             addNote(n, true);
-            if (!journal.checkpoint(*active)) continue;
+            if (!journal.checkpoint(*active)) {
+                notify(tr("无法保留恢复副本 · %1").arg(journal.error()));
+                continue;
+            }
+            active->lastDraftRevision=active->doc->revision();
         }
         journal.discard(item);
     }

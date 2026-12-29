@@ -25,6 +25,18 @@
 #include <algorithm>
 
 namespace inkk {
+namespace {
+
+bool hidesSource(const Block &block, const QTextCursor &cursor)
+{
+    // Between paired emphasis markers a temporary rule is already editable.
+    if (block.kind==Kind::Rule) return cursor.atBlockStart() || cursor.atBlockEnd();
+    const int line=cursor.blockNumber();
+    return (block.figure() && block.closed) || block.kind==Kind::Table ||
+           (block.kind==Kind::Code && block.closed && (line==block.first || line==block.last));
+}
+
+} // namespace
 
 MarkdownEditor::MarkdownEditor(QWidget *parent) : QTextEdit(parent)
 {
@@ -40,13 +52,16 @@ MarkdownEditor::MarkdownEditor(QWidget *parent) : QTextEdit(parent)
     style.colors = themeFor(false);
     numbers=new SourceGutter(this);
     attach(new QTextDocument(this));
+    updatePage();
     connect(this, &QTextEdit::textChanged, this, [this] {
+        pairedFence = false;
         gridDrag = GridDrag::None;
         gridSelected = false;
         hovered = dragFrom = dragTo = -1;
         gripPointer = {-1,-1};
     });
     connect(this, &QTextEdit::cursorPositionChanged, this, [this] {
+        pairedFence = false;
         if (changing) return;
         paper->setCaret(textCursor().position());
         if (typewriter && hasFocus())
@@ -59,11 +74,13 @@ MarkdownEditor::MarkdownEditor(QWidget *parent) : QTextEdit(parent)
     });
 }
 
-void MarkdownEditor::attach(QTextDocument *doc, const QString &fileLanguage)
+void MarkdownEditor::attach(QTextDocument *doc, const QString &fileLanguage, const QString &base, bool live)
 {
     QScopedValueRollback guard(changing, true);
     language = fileLanguage;
-    if (!language.isEmpty()) visual = false;
+    directory = base;
+    visual = live && language.isEmpty();
+    pairedFence = false;
     hovered = dragFrom = dragTo = -1;
     gripPointer = {-1,-1};
     gridLine = -1;
@@ -81,12 +98,14 @@ void MarkdownEditor::attach(QTextDocument *doc, const QString &fileLanguage)
         doc->setModified(modified);
     }
     disconnect(lineCountConnection);
+    const auto geometryGuard=paper->managingGeometry();
     setDocument(doc);
     lineCountConnection=connect(doc,&QTextDocument::blockCountChanged,this,[this]{
         if (!visual && style.lineNumbers && numbers->width()!=numbers->preferredWidth())
             updatePage();
     });
-    updatePage();
+    // The window restores the cursor and splitter before configure() sets
+    // the viewport. The previous tab can still have a different column size.
 }
 
 void MarkdownEditor::load(const QString &text)
@@ -154,6 +173,7 @@ void MarkdownEditor::configure(const WritingStyle &next, const QString &base, bo
 void MarkdownEditor::updatePage()
 {
     if (!paper) return;
+    const auto geometryGuard=paper->managingGeometry();
     auto *scroll=verticalScrollBar();
     const int y=scroll->value();
     const bool preserve=!changing && !typewriter && isVisible() && y>0;
@@ -185,7 +205,9 @@ void MarkdownEditor::updatePage()
     const int pad = typewriter ? qMax(20, viewport()->height()/2-style.size)
                               : visual ? page::verticalMargin(height()) : page::sourcePadding;
     paper->configure(style, directory, visual, focusParagraph, pad,viewport()->width(),language);
-    paper->setCaret(textCursor().position());
+    // setDocument temporarily puts the caret at zero. Wait for the restored
+    // cursor before deciding whether to collapse a table or formula's source.
+    if (!changing) paper->setCaret(textCursor().position());
     if (preserve) {
         const auto after=paper->rectFor(row);
         scroll->setValue(atEnd ? scroll->maximum() : qRound(after.top()+within*after.height()));
@@ -195,8 +217,10 @@ void MarkdownEditor::updatePage()
 
 void MarkdownEditor::resizeEvent(QResizeEvent *event)
 {
+    if (!paper) return QTextEdit::resizeEvent(event);
+    const auto geometryGuard=paper->managingGeometry();
     QTextEdit::resizeEvent(event);
-    updatePage();
+    if (!changing) updatePage();
 }
 
 void MarkdownEditor::ensureWritingPosition()
@@ -283,9 +307,13 @@ void MarkdownEditor::moveCurrent(int direction)
     moveBlock(from,to);
 }
 
-bool MarkdownEditor::paired(QKeyEvent *event)
+bool MarkdownEditor::paired(const QString &text, bool backspace)
 {
-    if (!autoPair || event->modifiers().testAnyFlags(Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
+    if (!autoPair || (!backspace && text.size()!=1))
+        return false;
+    const QString starts = QStringLiteral("([{\"'\x60*_~（【“‘《");
+    const QString ends = QStringLiteral(")]}\"'\x60*_~）】”’》");
+    if (!backspace && text.front()!='=' && !starts.contains(text.front()) && !ends.contains(text.front()))
         return false;
     auto cursor = textCursor();
     const int pos = cursor.selectionStart();
@@ -293,22 +321,28 @@ bool MarkdownEditor::paired(QKeyEvent *event)
     const int local = cursor.positionInBlock();
     const auto left = local > 0 ? line.at(local - 1) : QChar(' ');
     const auto right = local < line.size() ? line.at(local) : QChar(' ');
-    const QString starts = QStringLiteral("([{\"'\x60*_~（【“‘《");
-    const QString ends = QStringLiteral(")]}\"'\x60*_~）】”’》");
     const auto inCode=cursor.block().userState()>0;
-    if (!inCode && !cursor.hasSelection() && line.mid(local-2,4)=="====" && local>=2
-        && event->key()==Qt::Key_Backspace) {
+    const auto markup=[](QChar c) { return c=='*' || c=='_' || c=='~' || c==QChar(96); };
+    if (backspace && !inCode && !cursor.hasSelection() && local>=2 && line.mid(local-2,4)=="====") {
         replaceRange(pos-2,pos+2,{});
         return true;
     }
-    if (event->key() == Qt::Key_Backspace && !cursor.hasSelection() && starts.contains(left)
+    if (backspace && !cursor.hasSelection() && (pairedFence || !inCode || !markup(left)) && starts.contains(left)
         && ends.at(starts.indexOf(left)) == right) {
         replaceRange(pos - 1, pos + 1, {});
         return true;
     }
-    if (event->text().size() != 1)
+    if (backspace)
         return false;
-    const auto key = event->text().front();
+    const auto key = text.front();
+    // After the second keystroke the parser already sees four fence
+    // characters. Only consume a suffix inserted by the editor itself.
+    const bool fenceKey=key==QChar(96) || key=='~';
+    if (pairedFence && fenceKey && !cursor.hasSelection() && line.size()==local+2 && left==key && right==key) {
+        replaceRange(pos,pos+2,QString(key));
+        return true;
+    }
+    if (inCode && markup(key) && !cursor.hasSelection()) return false;
     if (key=='=' && !inCode && !cursor.hasSelection()) {
         if (right=='=' && line.left(local).contains("==")) {
             cursor.movePosition(QTextCursor::NextCharacter);
@@ -321,8 +355,7 @@ bool MarkdownEditor::paired(QKeyEvent *event)
             return true;
         }
     }
-    if (!cursor.hasSelection() && ends.contains(key) && key == right
-        && (key != '*' && key != '_' && key != '~' && key != QChar(96) || left != right)) {
+    if (!cursor.hasSelection() && ends.contains(key) && key == right && (!markup(key) || left!=right)) {
         cursor.movePosition(QTextCursor::NextCharacter);
         setTextCursor(cursor);
         return true;
@@ -330,17 +363,12 @@ bool MarkdownEditor::paired(QKeyEvent *event)
     const int pair = int(starts.indexOf(key));
     if (pair < 0 || left == '\\')
         return false;
-    if (!cursor.hasSelection() && (right.isLetterOrNumber() ||
-        (key == '\'' && left.isLetterOrNumber()) ||
-        ((key == '*' || key == '_' || key == '~' || key == QChar(96)) && cursor.block().userState() > 0)))
+    if (!cursor.hasSelection() && (right.isLetterOrNumber() || (key == '\'' && left.isLetterOrNumber())))
         return false;
-    if (!cursor.hasSelection() && (key == QChar(96) || key == '~') && left == key && right == key
-        && local == 2 && line.size() == 4) {
-        replaceRange(pos, pos + 2, QString(key));
-        return true;
-    }
     const QString inside = cursor.selectedText();
     replaceRange(pos, cursor.selectionEnd(), QString(key) + inside + ends.at(pair), pos + 1);
+    pairedFence=inside.isEmpty() && fenceKey && local>=1 && local<=4 && left==key && right==key &&
+        line.size()==local+1 && line.left(local-1)==QString(local-1,' ');
     if (!inside.isEmpty()) {
         cursor = textCursor();
         cursor.setPosition(pos + 1 + int(inside.size()), QTextCursor::KeepAnchor);
@@ -413,29 +441,28 @@ bool MarkdownEditor::handleBlockKey(QKeyEvent *event)
         editTable(i);
         return true;
     }
-    if (enter && mods == Qt::NoModifier && cursor.atBlockEnd()) {
-        if ((b.kind == Kind::Code || b.kind == Kind::Diagram || b.kind == Kind::Math)
-            && b.first == i && !b.closed) {
+    if (enter && mods == Qt::NoModifier) {
+        const bool fenced=b.kind==Kind::Code || b.kind==Kind::Diagram || b.kind==Kind::Math;
+        if (cursor.atBlockEnd() && fenced && b.first==i && !b.closed) {
             const auto fence = line.trimmed();
             int count = 0;
             while (count < fence.size() && fence[count] == fence[0]) ++count;
-            replaceRange(cursor.position(), cursor.position(), "\n\n" + fence.left(count), cursor.position() + 1);
+            const QString next="\n"+line.left(line.indexOf(fence.front()));
+            replaceRange(cursor.position(),cursor.position(),next+next+fence.left(count),
+                         cursor.position()+int(next.size()));
             if (b.kind != Kind::Code)
                 revealSource(i);
             return true;
         }
-        if (line == "$$") {
+        if (cursor.atBlockEnd() && b.kind==Kind::Text && line=="$$") {
             replaceRange(cursor.position(), cursor.position(), "\n\n$$", cursor.position() + 1);
             revealSource(i);
             return true;
         }
-        if ((b.kind == Kind::Code || b.kind == Kind::Math || b.kind == Kind::Diagram) &&
-            i > b.first && !(b.last == i && b.closed)) {
-            const int pad = int(line.size() - line.trimmed().size());
-            QString prefix;
-            while (prefix.size() < pad && line[prefix.size()].isSpace())
-                prefix += line[prefix.size()];
-            cursor.insertText("\n" + prefix);
+        if (fenced && i>b.first && !(b.last==i && b.closed)) {
+            int pad=0;
+            while (pad<cursor.positionInBlock() && (line[pad]==' ' || line[pad]=='\t')) ++pad;
+            cursor.insertText("\n"+line.left(pad));
             setTextCursor(cursor);
             return true;
         }
@@ -497,9 +524,7 @@ bool MarkdownEditor::handleBlockKey(QKeyEvent *event)
         setTextCursor(cursor);
         return true;
     }
-    if ((b.figure() && b.closed) || b.kind == Kind::Table || b.kind == Kind::Rule ||
-        (b.kind == Kind::Code && b.closed && (b.first == i || b.last == i))) {
-        if (b.kind==Kind::Rule && line=="****" && cursor.positionInBlock()==2) return false;
+    if (hidesSource(b,cursor)) {
         const bool edits = !event->text().isEmpty() || key == Qt::Key_Delete || key == Qt::Key_Backspace;
         if (edits && !mods.testAnyFlags(Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
             paper->setRawBlock(b.first);
@@ -551,8 +576,26 @@ void MarkdownEditor::avoidHiddenPrefix()
 
 void MarkdownEditor::inputMethodEvent(QInputMethodEvent *event)
 {
-    if (!isReadOnly() && (!event->preeditString().isEmpty() || !event->commitString().isEmpty()))
+    const auto commit=event->commitString();
+    if (!isReadOnly() && language.isEmpty() && (!event->preeditString().isEmpty() || !commit.isEmpty())) {
         avoidHiddenPrefix();
+        const auto cursor=textCursor();
+        const int i=cursor.blockNumber();
+        if (visual && !cursor.hasSelection() && i>=0 && i<manuscript().lines.size()) {
+            const auto &block=manuscript().at(i);
+            // Render preedit text on the same editable line as keyboard input.
+            if (hidesSource(block,cursor)) paper->setRawBlock(block.first);
+        }
+        // Some IMEs deliver punctuation as a direct commit instead of a key.
+        // Qt owns ongoing compositions, replacements and multi-character commits.
+        if (commit.size()==1 && QStringLiteral("（【“‘《）】”’》").contains(commit.front()) &&
+            event->preeditString().isEmpty() && event->attributes().isEmpty() &&
+            !event->replacementStart() && !event->replacementLength() &&
+            cursor.block().layout()->preeditAreaText().isEmpty() && paired(commit)) {
+            event->accept();
+            return;
+        }
+    }
     QTextEdit::inputMethodEvent(event);
 }
 
@@ -565,8 +608,15 @@ void MarkdownEditor::keyPressEvent(QKeyEvent *event)
         return;
     }
     if (!language.isEmpty()) {
+        // Reuse selection indentation without enabling Markdown list or
+        // quote continuation for plain text and programming languages.
+        if (!isReadOnly() && (event->key()==Qt::Key_Tab || event->key()==Qt::Key_Backtab)
+            && (textCursor().hasSelection() || event->key()==Qt::Key_Backtab ||
+                event->modifiers().testFlag(Qt::ShiftModifier))
+            && handleMarkdownKey(this,event))
+            return;
         if (!isReadOnly() && (event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter) &&
-            event->modifiers()==Qt::ShiftModifier)
+            (event->modifiers() & ~Qt::KeypadModifier)==Qt::ShiftModifier)
             insertPlainText("\n");
         else
             QTextEdit::keyPressEvent(event);
@@ -595,12 +645,13 @@ void MarkdownEditor::keyPressEvent(QKeyEvent *event)
     }
     // The closing bracket of a freshly typed task can already be hidden
     // by the live renderer before auto-pair has a chance to consume it.
-    if (autoPair && event->text()=="]" && !textCursor().hasSelection() &&
-        document()->characterAt(textCursor().position())==']' && paired(event)) return;
-    if (!event->text().isEmpty() && event->text()[0].isPrint() &&
-        !event->modifiers().testAnyFlags(Qt::ControlModifier|Qt::MetaModifier|Qt::AltModifier))
+    const bool plain=!event->modifiers().testAnyFlags(Qt::ControlModifier|Qt::MetaModifier|Qt::AltModifier);
+    if (plain && event->text()=="]" && !textCursor().hasSelection() &&
+        document()->characterAt(textCursor().position())==']' && paired(event->text())) return;
+    if (plain && !event->text().isEmpty() && event->text()[0].isPrint())
         avoidHiddenPrefix();
-    if (handleBlockKey(event) || handleMarkdownKey(this, event) || paired(event))
+    if (handleBlockKey(event) || handleMarkdownKey(this,event) ||
+        (plain && paired(event->text(),event->key()==Qt::Key_Backspace)))
         return;
     if (event->key() == Qt::Key_Space && textCursor().block().text() == "**" &&
         textCursor().positionInBlock() == 1) {
@@ -608,7 +659,8 @@ void MarkdownEditor::keyPressEvent(QKeyEvent *event)
         replaceRange(pos, pos + 1, " ");
         return;
     }
-    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && event->modifiers() == Qt::ShiftModifier) {
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+        (event->modifiers() & ~Qt::KeypadModifier)==Qt::ShiftModifier) {
         insertPlainText(textCursor().block().userState()>0 ? "\n" : "  \n");
         return;
     }
@@ -973,12 +1025,18 @@ void MarkdownEditor::insertFromMimeData(const QMimeData *data)
         return;
     const auto text = data->text();
     auto cursor = textCursor();
-    const auto url=QUrl(text,QUrl::StrictMode);
-    if (visual && paper->rawBlock()<0 && url.isValid() &&
-        (url.scheme()=="http" || url.scheme()=="https") && !url.host().isEmpty() &&
-        cursor.block().userState()<=0 && !cursor.selectedText().contains(QChar::ParagraphSeparator)) {
+    // Don't parse an entire pasted document as a URL or allocate a second
+    // copy of a multi-line selection just to check whether it spans blocks.
+    const auto block=cursor.block();
+    const bool canLink=visual && paper->rawBlock()<0 && block.userState()<=0 &&
+        cursor.selectionStart()>=block.position() && cursor.selectionEnd()<block.position()+block.length() &&
+        (text.startsWith("https://",Qt::CaseInsensitive) || text.startsWith("http://",Qt::CaseInsensitive)) &&
+        !text.contains('\n') && !text.contains('\r');
+    const auto url=canLink ? QUrl(text,QUrl::StrictMode) : QUrl();
+    if (url.isValid() && !url.host().isEmpty()) {
         const int pos=cursor.positionInBlock();
-        for (const auto &span : inlineSpans(cursor.block().text())) {
+        const auto line=block.text();
+        for (const auto &span : inlineSpans(line)) {
             if (pos>span.start && pos<span.end && (span.mark==Mark::Code || span.mark==Mark::Math ||
                 span.mark==Mark::Link || span.mark==Mark::Image)) {
                 insertPlainText(text);
@@ -986,11 +1044,11 @@ void MarkdownEditor::insertFromMimeData(const QMimeData *data)
             }
         }
         if (cursor.hasSelection()) {
-            const auto title = cursor.selectedText();
+            const auto title=escapeLinkLabel(cursor.selectedText());
             auto destination=url.toString(QUrl::FullyEncoded);
             destination.replace("(","%28").replace(")","%29");
             cursor.insertText("[" + title + "](" + destination + ")");
-        } else if (!cursor.block().text().left(cursor.positionInBlock()).endsWith("](")) {
+        } else if (!QStringView(line).left(pos).endsWith(u"](")) {
             cursor.insertText("<" + url.toString(QUrl::FullyEncoded) + ">");
         } else {
             cursor.insertText(text);

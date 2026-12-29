@@ -14,13 +14,32 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QTimer>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <functional>
+#include <limits>
 
 namespace inkk {
 namespace {
+
+// QLineEdit defaults to 32767 UTF-16 units. Merely opening and committing
+// a long cell must not overwrite the source with a truncated copy.
+class CellDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QWidget *createEditor(QWidget *parent,const QStyleOptionViewItem &option,
+                          const QModelIndex &index) const override
+    {
+        auto *field=QStyledItemDelegate::createEditor(parent,option,index);
+        if (auto *line=qobject_cast<QLineEdit *>(field))
+            line->setMaxLength(std::numeric_limits<int>::max());
+        return field;
+    }
+};
 
 class CellInput final : public QLineEdit
 {
@@ -56,7 +75,6 @@ protected:
             if (key->matches(QKeySequence::Paste) && pasteRange) {
                 const auto text = QApplication::clipboard()->text();
                 if (text.contains('\t') || text.trimmed().contains('\n')) {
-                    finish(-2);
                     pasteRange(text);
                     return true;
                 }
@@ -184,16 +202,23 @@ void MarkdownEditor::editTable(int line, QPoint pos)
         if (rect.isValid()) input->setGeometry(rect.translated(0,-bar->value()).toAlignedRect());
     });
     input->setFont(style.body(style.size - 1));
+    input->setMaxLength(std::numeric_limits<int>::max());
     input->setText(t.rows[row][col]);
     input->show();
     input->setFocus();
     input->selectAll();
-    input->pasteRange = [this,b,row,col,doc=document(),rev=document()->revision()](QString text) {
+    const QSize dimensions(int(t.alignment.size()),int(t.rows.size()));
+    input->pasteRange = [this,input,b,row,col,dimensions,doc=document(),rev=document()->revision()](QString text) {
         if (document()!=doc || document()->revision()!=rev) return;
-        gridLine=b.first;
-        gridStart=gridEnd=QPoint(col,row);
-        gridSelected=true;
-        pasteGrid(std::move(text));
+        const auto values=tablePasteRows(std::move(text),{col,row},dimensions);
+        if (values.isEmpty()) {
+            QToolTip::showText(input->mapToGlobal(input->rect().bottomLeft()),tr("粘贴内容过大"),input);
+            return;
+        }
+        input->finish(-2);
+        const auto &book=manuscript();
+        const auto value=pasteCells(book,b,{col,row},values);
+        if (value!=book.raw(b)) replaceRange(book.start(b),book.end(b),value,book.start(b));
         setFocus();
     };
     connect(bar, &QScrollBar::valueChanged, input, [input] { input->finish(0); });
@@ -205,11 +230,18 @@ void MarkdownEditor::editTable(int line, QPoint pos)
         int r = row + (step == 2), c = col + (step >= 2 ? 0 : step);
         if (c < 0) { --r; c = data.alignment.size() - 1; }
         if (c >= data.alignment.size()) { ++r; c = 0; }
-        const bool add = r == data.rows.size();
+        const bool atLimit=r==data.rows.size() && r>=TableData::maxRows;
+        const bool add=r==data.rows.size() && !atLimit;
         if (edit || add) {
             const auto start = manuscript().start(b);
             const auto text = changeCell(manuscript(),b,{col,row},value,add);
             replaceRange(start, manuscript().end(b), text, start);
+        }
+        if (atLimit) {
+            setFocus();
+            QToolTip::showText(viewport()->mapToGlobal(cursorRect().bottomLeft()),
+                tr("表格最多支持 %1 行、%2 列。").arg(TableData::maxRows).arg(TableData::maxColumns),this);
+            return;
         }
         if (step==3) {
             leaveBlock(b.first);
@@ -239,6 +271,7 @@ void MarkdownEditor::showTableEditor(int line, QPoint pos)
     auto *tools = new QHBoxLayout;
     column->addLayout(tools);
     auto *grid = new QTableWidget(data.rows.size(), align.size());
+    grid->setItemDelegate(new CellDelegate(grid));
     grid->setAlternatingRowColors(true);
     grid->setSelectionMode(QAbstractItemView::ExtendedSelection);
     grid->setSelectionBehavior(QAbstractItemView::SelectItems);
@@ -273,10 +306,14 @@ void MarkdownEditor::showTableEditor(int line, QPoint pos)
         tools->addWidget(button);
         connect(button, &QPushButton::clicked, &dialog, callback);
     };
-    add(tr("+ 行"), [=] { grid->insertRow(grid->currentRow()+1); });
+    const auto limitText=tr("表格最多支持 %1 行、%2 列。").arg(TableData::maxRows).arg(TableData::maxColumns);
+    add(tr("+ 行"), [&] {
+        if (grid->rowCount()>=TableData::maxRows) {dialog.setError(limitText); return;}
+        grid->insertRow(grid->currentRow()+1);
+    });
     add(tr("− 行"), [=] { if (grid->rowCount() > 1) grid->removeRow(grid->currentRow()); });
     add(tr("+ 列"), [&] {
-        if (grid->columnCount() >= 100) return;
+        if (grid->columnCount()>=TableData::maxColumns) {dialog.setError(limitText); return;}
         const int c = grid->currentColumn()+1;
         grid->insertColumn(c);
         align.insert(c, Qt::AlignLeft);
@@ -299,23 +336,33 @@ void MarkdownEditor::showTableEditor(int line, QPoint pos)
     hint->setObjectName("status");
     column->addWidget(hint);
     auto *copy = dialog.addButton(Dialog::Extra,tr("复制 Markdown"));
+    const auto clearError=[&] {dialog.setError({});};
+    connect(grid->model(),&QAbstractItemModel::rowsRemoved,&dialog,clearError);
+    connect(grid->model(),&QAbstractItemModel::columnsRemoved,&dialog,clearError);
+    connect(grid,&QTableWidget::itemChanged,&dialog,clearError);
     connect(copy, &QPushButton::clicked, &dialog, [&] { copyCells(grid, align, true); });
     new QShortcut(QKeySequence::Copy, grid, [&] { copyCells(grid, align, false); }, Qt::WidgetShortcut);
     new QShortcut(QKeySequence::Paste, grid, [&] {
-        const auto values = QApplication::clipboard()->text().split('\n');
-        int r = grid->currentRow();
-        const int first = grid->currentColumn();
-        if (r < 0 || first < 0) return;
-        for (const auto &line : values) {
-            if (r >= 1999) break;
-            if (r >= grid->rowCount()) grid->insertRow(r);
-            int c = first;
-            for (auto value : line.split('\t')) {
-                if (c >= 100) break;
-                if (c == grid->columnCount()) { grid->insertColumn(c); align << Qt::AlignLeft; }
-                grid->setItem(r,c++,new QTableWidgetItem(value.remove('\r')));
+        const auto text=QApplication::clipboard()->text();
+        if (text.isEmpty() || grid->currentRow()<0 || grid->currentColumn()<0) return;
+        // Match the order that will be committed, including dragged headers.
+        const QPoint origin(grid->visualColumn(grid->currentColumn()),grid->visualRow(grid->currentRow()));
+        const auto values=tablePasteRows(text,origin,{grid->columnCount(),grid->rowCount()});
+        if (values.isEmpty()) {dialog.setError(tr("粘贴内容过大")); return;}
+        clearError();
+        int r=origin.y();
+        for (const auto &line:values) {
+            if (r>=grid->rowCount()) grid->insertRow(r);
+            const int row=grid->verticalHeader()->logicalIndex(r++);
+            int c=origin.x();
+            for (const auto &value:line) {
+                if (c==grid->columnCount()) {grid->insertColumn(c); align<<Qt::AlignLeft;}
+                const int col=grid->horizontalHeader()->logicalIndex(c++);
+                if (!grid->item(row,col)) grid->setItem(row,col,new QTableWidgetItem);
+                auto *item=grid->item(row,col);
+                item->setTextAlignment(align[col] | Qt::AlignVCenter);
+                item->setText(value);
             }
-            ++r;
         }
     }, Qt::WidgetShortcut);
     dialog.addButton(Dialog::Cancel);

@@ -13,6 +13,7 @@ struct LinkMatch {
     int position = -1;
     QString target;
     QString context;
+    bool ambiguous = false;
 };
 
 struct Connections {
@@ -27,13 +28,14 @@ public:
     const QList<Entry> &entries() const { return files; }
     int resolve(const QString &from,const QString &target) const;
     QString reference(const QString &from,int index) const;
+    QString displayName(int index) const;
     Connections connections(int current,bool mentions=false) const;
     QString excerpt(int index,const QString &fragment) const;
 
 private:
     QList<Entry> files;
-    QHash<QString,int> paths, relative, names, otherNames;
-    QSet<QString> duplicates;
+    int match(const QString &from,const QString &target) const;
+    QHash<QString,int> paths, stems, filenames, names, titles;
 };
 
 struct WikiQuery {

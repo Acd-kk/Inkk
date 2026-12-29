@@ -4,6 +4,7 @@
 #include "documents/session.h"
 #include <QFutureWatcher>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -13,6 +14,7 @@
 #include <QToolTip>
 #include <QWheelEvent>
 #include <QtConcurrentRun>
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <functional>
@@ -22,34 +24,40 @@ namespace inkk {
 GraphModel linksFor(const Library &library,const QString &active,const QString &query,bool local,bool tags)
 {
     GraphModel all,filtered;
-    QList<Entry> files;
-    for (const auto &file : library.files)
-        if (isMarkdown(file.path)) files.append(file);
+    // Resolve using the same index as the editor, including non-Markdown
+    // targets, then omit those targets from the rendered graph.
+    const auto &files=library.files;
     const NoteLinks lookup(files);
+    QList<int> vertices(files.size(),-1);
+    QList<int> sources;
     QSet<int> selected;
     int focus = -1;
     for (int i=0;i<files.size();++i) {
         const auto &e = files[i];
+        if (!isMarkdown(e.path)) continue;
         const bool current = e.path.compare(active,pathCase)==0;
-        if (current) focus=i;
-        all.vertices.append({e.title,e.path,{},0,false,current});
+        vertices[i]=all.vertices.size();
+        sources.append(i);
+        if (current) focus=vertices[i];
+        all.vertices.append({lookup.displayName(i),e.path,{},0,false,current});
     }
     QHash<QString,int> tagIds;
     QSet<QPair<int,int>> pairs;
     auto edge = [&](int a,int b) {
-        if (b==-1 || a==b || pairs.size()>=50000) return;
+        if (b==-1 || a==b) return;
+        if (pairs.size()>=50000) {filtered.limited=true;return;}
         QPair<int,int> pair(qMin(a,b),qMax(a,b));
         if (pairs.contains(pair)) return;
         pairs.insert(pair);
         all.edges.append({a,b});
     };
-    for (int i=0;i<files.size();++i) {
-        const auto &e = files[i];
-        for (const auto &link : e.links) edge(i,lookup.resolve(e.path,link));
+    for (int i=0;i<sources.size();++i) {
+        const auto &e = files[sources[i]];
+        for (const auto &link : e.links) edge(i,vertices.value(lookup.resolve(e.path,link),-1));
         if (tags) for (const auto &tag : e.tags) {
             const auto id = tag.toCaseFolded();
             if (!tagIds.contains(id)) {
-                if (tagIds.size()>=10000) continue;
+                if (tagIds.size()>=10000) {filtered.limited=true;continue;}
                 tagIds.insert(id,all.vertices.size());
                 all.vertices.append({"#"+tag,{}, {},0,true});
             }
@@ -72,9 +80,14 @@ GraphModel linksFor(const Library &library,const QString &active,const QString &
     QSet<int> hits;
     if (!text.isEmpty()) {
         for (int i=0;i<all.vertices.size();++i) {
-            const auto &v=all.vertices[i];
+            if (local && focus>=0 && !selected.contains(i)) continue;
+            auto &v=all.vertices[i];
             if (v.label.contains(text,Qt::CaseInsensitive) ||
-                (i<files.size() && files[i].relative.contains(text,Qt::CaseInsensitive))) hits.insert(i);
+                (i<sources.size() && (files[sources[i]].relative.contains(text,Qt::CaseInsensitive) ||
+                                       files[sources[i]].title.contains(text,Qt::CaseInsensitive)))) {
+                v.matched=true;
+                hits.insert(i);
+            }
         }
     }
     auto visible = hits;
@@ -154,13 +167,39 @@ public:
 
     GraphCanvas() {
         setMouseTracking(true);
+        setFocusPolicy(Qt::StrongFocus);
         setMinimumHeight(66);
         setObjectName("graphCanvas");
     }
     void load(GraphModel data) {
+        // Keep the current zoom, pan and manually arranged nodes when an
+        // ordinary text edit or theme change didn't alter the graph.
+        const bool same=data.edges==model.edges && data.vertices.size()==model.vertices.size() &&
+            std::equal(data.vertices.cbegin(),data.vertices.cend(),model.vertices.cbegin(),[](const Vertex &a,const Vertex &b) {
+                return a.path==b.path && a.tag==b.tag && a.selected==b.selected && a.matched==b.matched &&
+                    (!a.tag || a.label==b.label);
+            });
+        if (same) {
+            for (int i=0;i<data.vertices.size();++i) data.vertices[i].pos=model.vertices[i].pos;
+        }
         model = std::move(data);
         hover = drag = -1;
-        fit();
+        labels.clear();
+        if (same) update();
+        else fit();
+    }
+    void openMatch() {
+        int first=-1;
+        for (int i=0;i<model.vertices.size();++i) {
+            if (!model.vertices[i].matched || model.vertices[i].tag) continue;
+            if (first>=0) {
+                setFocus(Qt::ShortcutFocusReason);
+                highlight(first);
+                return;
+            }
+            first=i;
+        }
+        if (first>=0) activate(model.vertices[first]);
     }
     void fit() {
         QRectF bounds;
@@ -189,10 +228,47 @@ protected:
         return (v.tag?5.:7.) + qMin(9.,std::sqrt(double(v.degree))*1.9) + (v.selected ? 2 : 0);
     }
     int hit(QPointF pos) const {
+        int best=-1;
+        qreal nearest=0;
         for (int i=0;i<model.vertices.size();++i) {
-            if (QLineF(point(i),pos).length()<radius(i)+6 || labels.value(i).contains(pos)) return i;
+            const auto distance=QLineF(point(i),pos).length();
+            if (distance<radius(i)+6 && (best<0 || distance<nearest)) {
+                best=i;
+                nearest=distance;
+            }
         }
+        if (best>=0) return best;
+        for (auto it=labels.cbegin();it!=labels.cend();++it)
+            if (it.value().contains(pos)) return it.key();
         return -1;
+    }
+    void highlight(int index) {
+        hover=index;
+        const auto &v=model.vertices[index];
+        setAccessibleDescription(v.label+" "+v.path);
+        const auto center=point(index);
+        if (!rect().adjusted(23,23,-23,-23).contains(center.toPoint())) {
+            origin+=rect().center()-center;
+            following=false;
+        }
+        update();
+    }
+    void keyPressEvent(QKeyEvent *event) override {
+        const int n=model.vertices.size();
+        const int key=event->key();
+        if (key==Qt::Key_0 || key==Qt::Key_Home) fit();
+        else if (key==Qt::Key_Plus || key==Qt::Key_Equal || key==Qt::Key_Minus)
+            magnify(key==Qt::Key_Minus ? .8 : 1.25,rect().center());
+        else if (n && (key==Qt::Key_Left || key==Qt::Key_Up || key==Qt::Key_Right || key==Qt::Key_Down)) {
+            const int step=key==Qt::Key_Left || key==Qt::Key_Up ? -1 : 1;
+            int index=hover<0 && step<0 ? 0 : hover;
+            const bool filtered=std::any_of(model.vertices.cbegin(),model.vertices.cend(),
+                                            [](const Vertex &v){return v.matched;});
+            do index=(index+step+n)%n; while (filtered && !model.vertices[index].matched);
+            highlight(index);
+        } else if (hover>=0 && (key==Qt::Key_Return || key==Qt::Key_Enter || key==Qt::Key_Space))
+            activate(model.vertices[hover]);
+        else QWidget::keyPressEvent(event);
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
@@ -221,11 +297,11 @@ protected:
             const auto &v=model.vertices[i];
             const auto pt=point(i);
             const auto r=radius(i);
-            if (v.selected || hover==i) {
+            if (v.selected || v.matched || hover==i) {
                 p.setBrush(t.tint);
                 p.drawEllipse(pt,r+7,r+7);
             }
-            auto c = v.tag ? tag : v.selected || hover==i ? t.accent : t.mix(t.paper,t.accent,.62);
+            auto c = v.tag ? tag : v.selected || v.matched || hover==i ? t.accent : t.mix(t.paper,t.accent,.62);
             if (hover>=0 && !near.contains(i) && hover!=i) c=t.mix(t.paper,c,.35);
             p.setBrush(c);
             p.drawEllipse(pt,r,r);
@@ -233,7 +309,7 @@ protected:
         }
         for (int pass=0;pass<2;++pass) for (int i=0;i<n;++i) {
             const auto &v=model.vertices[i];
-            const bool key = v.selected || i==hover;
+            const bool key = v.selected || i==hover || (v.matched && n<=32);
             if (key!=(pass==0)) continue;
             if (!key && n>100 && zoom<.35 && !near.contains(i)) continue;
             const auto pt=point(i);
@@ -257,7 +333,12 @@ protected:
             p.drawText(box,Qt::AlignCenter,text);
         }
     }
-    void wheelEvent(QWheelEvent *e) override { magnify(std::pow(1.16,e->angleDelta().y()/120.),e->position());e->accept(); }
+    void wheelEvent(QWheelEvent *e) override {
+        const auto delta=e->pixelDelta().y() ? e->pixelDelta().y() : e->angleDelta().y();
+        if (!delta) {e->ignore();return;}
+        magnify(std::pow(1.16,delta/120.),e->position());
+        e->accept();
+    }
     void mousePressEvent(QMouseEvent *e) override {
         if (e->button()!=Qt::LeftButton) return;
         start = last = e->position();
@@ -312,6 +393,7 @@ GraphPanel::GraphPanel(QWidget *parent) : QWidget(parent)
     search = new QLineEdit;
     search->setObjectName("graphFilter");
     search->setPlaceholderText(tr("搜索笔记或 #标签"));
+    search->setAccessibleName(search->placeholderText());
     search->setClearButtonEnabled(true);
     column->addWidget(search);
     auto *tools = new QHBoxLayout;
@@ -330,6 +412,7 @@ GraphPanel::GraphPanel(QWidget *parent) : QWidget(parent)
     tools->addStretch();
     column->addLayout(tools);
     canvas = new GraphCanvas;
+    canvas->setAccessibleName(title->text());
     canvas->activate = [this](Vertex v) {
         if (v.tag) search->setText(search->text()==v.label ? QString() : v.label);
         else emit openRequested(v.path);
@@ -357,13 +440,24 @@ GraphPanel::GraphPanel(QWidget *parent) : QWidget(parent)
     connect(fit,&QToolButton::clicked,canvas,&GraphCanvas::fit);
     connect(close,&QToolButton::clicked,this,&GraphPanel::closeRequested);
     connect(expand,&QToolButton::clicked,this,&GraphPanel::expandRequested);
-    connect(search,&QLineEdit::textChanged,this,[this]{delay->start();});
+    connect(search,&QLineEdit::textChanged,this,[this]{
+        ++generation;
+        activateMatch=false;
+        delay->start();
+    });
+    connect(search,&QLineEdit::returnPressed,this,[this] {
+        if (search->text().trimmed().isEmpty()) return;
+        if (!rendering && !delay->isActive()) {canvas->openMatch();return;}
+        activateMatch=true;
+        if (delay->isActive()) refresh();
+    });
     connect(local,&QToolButton::clicked,this,&GraphPanel::refresh);
     connect(tags,&QToolButton::clicked,this,&GraphPanel::refresh);
 }
 
 void GraphPanel::display(const Library &input,const QString &name,const Theme &colors)
 {
+    if (library.root!=input.root || active!=name) activateMatch=false;
     library = input;
     active = name;
     theme = colors;
@@ -385,12 +479,19 @@ void GraphPanel::setExpanded(bool expanded)
 
 void GraphPanel::refresh()
 {
+    delay->stop();
     const int id=++generation;
+    if (rendering) return;
+    rendering=true;
     count->setText(tr("整理关联…"));
     auto *worker = new QFutureWatcher<GraphModel>(this);
     connect(worker,&QFutureWatcher<GraphModel>::finished,this,[this,worker,id] {
         worker->deleteLater();
-        if (id!=generation) return;
+        rendering=false;
+        if (id!=generation) {
+            if (!delay->isActive()) refresh();
+            return;
+        }
         auto data = worker->result();
         canvas->empty = library.root.isEmpty() ? tr("打开文件夹，查看笔记之间的链接与共同标签。")
                                                : tr("没有匹配的笔记");
@@ -398,6 +499,10 @@ void GraphPanel::refresh()
                        +(data.limited ? "  …" : ""));
         count->setToolTip(data.limited ? tr("仅显示部分节点，请缩小搜索范围。") : tr("拖动平移，滚轮缩放，点击节点打开笔记。"));
         canvas->load(std::move(data));
+        if (activateMatch) {
+            activateMatch=false;
+            if (isVisible() && search->hasFocus()) canvas->openMatch();
+        }
     });
     worker->setFuture(QtConcurrent::run([lib=library,file=active,q=search->text(),
                                          single=local->isEnabled()&&local->isChecked(),show=tags->isChecked()] {

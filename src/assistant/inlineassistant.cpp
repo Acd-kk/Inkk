@@ -16,6 +16,7 @@
 #include <QRegularExpression>
 #include <QShortcut>
 #include <QToolButton>
+#include <algorithm>
 
 namespace inkk {
 
@@ -71,10 +72,13 @@ QList<Attachment> AssistantPanel::retrieved(const QString &query) const
     for (const auto &file : files) {
         // Showing project files must not broaden automatic reference matching
         // to source files or configuration. They can still be attached by hand.
-        if (!isMarkdown(file.name) && !file.name.endsWith(".txt",Qt::CaseInsensitive)) continue;
+        if (!file.inWorkspace || (!isMarkdown(file.name) && !file.name.endsWith(".txt",Qt::CaseInsensitive))) continue;
         if (std::any_of(context.cbegin(),context.cend(),[&](const Attachment &a){ return a.name==file.name; })) continue;
-        if (file.name.startsWith('.') || file.name.contains("/.") || file.text.isEmpty()) continue;
-        auto sample = file.text.left(qMin(100000,budget));
+        auto path=file.name;
+        path.replace('\\','/');
+        if (path.startsWith('.') || path.startsWith('/') || path.contains("/.") ||
+            path.contains(':') || file.text.isEmpty()) continue;
+        const auto sample = QStringView(file.text).left(qMin(100000,budget));
         budget -= sample.size();
         int score = 0;
         int at = -1;
@@ -85,21 +89,24 @@ QList<Attachment> AssistantPanel::retrieved(const QString &query) const
             score += qMin(6,int(term.size()));
             if (at<0) at = pos;
         }
-        if (score>0) {
+        if (score>0 && (selected.size()<3 || score+int(file.opened)>selected.last().score)) {
             const auto offset=qMax(0,at-280);
-            const int start=sample.lastIndexOf('\n',offset-1)+1;
-            const int from=offset==0 ? 0 : qMax(start,offset-140);
-            const auto excerpt=sample.mid(from,1250);
-            const auto first=1+QStringView(sample).left(from).count('\n');
+            const int start=offset ? sample.lastIndexOf('\n',offset-1)+1 : 0;
+            int from=qMax(start,offset-140);
+            if (from>0 && sample.at(from).isLowSurrogate()) --from;
+            auto excerpt=sample.mid(from,1250);
+            if (!excerpt.isEmpty() && excerpt.back().isHighSurrogate()) excerpt.chop(1);
+            const auto first=1+sample.left(from).count('\n');
             const auto last=first+excerpt.count('\n')-int(excerpt.endsWith('\n'));
             const auto name=file.name+" · L"+QString::number(first)+"–"+QString::number(last);
-            selected.append({score+int(file.opened),{name,excerpt}});
+            selected.append({score+int(file.opened),{name,excerpt.toString()}});
+            std::stable_sort(selected.begin(),selected.end(),[](const Result &a,const Result &b){return a.score>b.score;});
+            if (selected.size()>3) selected.removeLast();
         }
         if (budget<=0) break;
     }
-    std::stable_sort(selected.begin(),selected.end(),[](const Result &a,const Result &b){return a.score>b.score;});
     QList<Attachment> result;
-    for (int i=0;i<qMin(3,selected.size());++i) result.append(selected.at(i).source);
+    for (const auto &item : std::as_const(selected)) result.append(item.source);
     return result;
 }
 
@@ -138,7 +145,9 @@ void AssistantPanel::inlineRewrite(const QString &instruction)
 #endif
     col->addWidget(command);
     auto *attachStyle=new QCheckBox;
+    QString styleSnapshot;
     auto displayStyle=[&]{
+        styleSnapshot=styleReference();
         attachStyle->setVisible(!projectStyle.text.isEmpty() && instruction.isEmpty());
         attachStyle->setText(styleLabel());
         attachStyle->setChecked(!projectStyle.text.isEmpty() && instruction.isEmpty() && useStyle->isChecked());
@@ -170,23 +179,46 @@ void AssistantPanel::inlineRewrite(const QString &instruction)
     row->addWidget(accept);
     col->addLayout(row);
     ChatClient stream;
+    QString displayedService;
     auto ready = [&] {
-        const auto config = ChatConfig::load();
+        const auto config = ChatConfig::load(false);
+        displayedService=config.serviceId();
         go->setText(config.endpoint.isEmpty()?tr("配置模型"):tr("发送"));
         label->setText(config.endpoint.isEmpty()?tr("仅发送选区和要求"):config.url().host()+" · "+config.model);
     };
     ready();
+    auto invalidate=[&] {
+        if (stream.busy() || !accept->isVisible()) return;
+        accept->hide();
+        preview->setPlainText(original);
+        ready();
+    };
+    connect(command,&QLineEdit::textChanged,&box,invalidate);
+    connect(attachStyle,&QCheckBox::clicked,&box,invalidate);
     connect(close,&QToolButton::clicked,&box,&QDialog::reject);
-    connect(prefs,&QToolButton::clicked,&box,[&]{configure();displayStyle();ready();});
+    connect(prefs,&QToolButton::clicked,&box,[&]{configure();invalidate();displayStyle();ready();});
     connect(go,&QPushButton::clicked,&box,[&] {
         if (stream.busy()) {stream.cancel();return;}
         const auto config=ChatConfig::load();
-        if (config.endpoint.isEmpty()) { configure();ready();return; }
+        if (config.endpoint.isEmpty()) { configure();displayStyle();ready();return; }
+        if (displayedService!=config.serviceId()) {
+            refreshService();
+            loadStyle();
+            displayStyle();
+            ready();
+            // Leave the new service in view for confirmation on the next click.
+            go->setText(tr("重试"));
+            return;
+        }
+        if (!change.matches(editor)) {
+            label->setText(tr("原文已变化，请重新发起改写。"));
+            return;
+        }
         if (command->text().trimmed().isEmpty() || original.size()>100000) {
             label->setText(tr("请填写要求，选区最多十万字符。"));
             return;
         }
-        const auto content=command->text()+(attachStyle->isChecked()?styleReference():QString())+
+        const auto content=command->text()+(attachStyle->isChecked()?styleSnapshot:QString())+
             tr("\n\n选区原文\n")+original;
         if (content.toUtf8().size()>512*1024) {
             label->setText(tr("发送内容太长，请缩小范围、移除附件或新建对话。"));
@@ -214,8 +246,9 @@ void AssistantPanel::inlineRewrite(const QString &instruction)
         prefs->setEnabled(true);
         attachStyle->setEnabled(true);
         go->setText(tr("重试"));
-        if (!error.isEmpty()) {label->setText(error);return;}
-        change.compare(result);
+        if (!error.isEmpty()) {preview->setPlainText(original);label->setText(error);return;}
+        change.compareRewrite(result);
+        preview->setPlainText(change.proposal);
         label->setText(change.changes.isEmpty()?tr("没有差异"):tr("确认后替换，可撤销"));
         accept->setVisible(!change.changes.isEmpty());
     });
